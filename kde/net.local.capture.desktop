@@ -1,0 +1,7 @@
+[Desktop Entry]
+Exec=/absolute/path/to/french-subtitles/capture
+Name=AI subtitles catcher
+NoDisplay=true
+StartupNotify=false
+Type=Application
+X-KDE-GlobalAccel-CommandShortcut=true

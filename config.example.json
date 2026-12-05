@@ -1,0 +1,4 @@
+{
+  "web_app_url": "https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/exec",
+  "write_token": "COPY_WRITE_TOKEN_FROM_SCRIPT_PROPERTIES"
+}

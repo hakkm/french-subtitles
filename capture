@@ -1,0 +1,6 @@
+#!/bin/sh
+# KDE shortcuts may start with a minimal PATH.
+PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
+export PATH
+PROJECT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+exec /usr/bin/python3 "$PROJECT_DIR/capture.py" "$@"

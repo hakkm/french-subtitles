@@ -1,0 +1,181 @@
+const fs = require('fs'), vm = require('vm'), assert = require('assert');
+const sourceCode = fs.readFileSync(__dirname + '/../GoogleDocs.gs', 'utf8');
+function textApi(owner, getText, setText) {
+  const api = {
+    setText(text) { setText(text); return api; },
+    setLinkUrl(...args) {
+      const [start, end, value] = args.length === 1 ? [0, getText().length - 1, args[0]] : args;
+      for (let i = start; i <= end; i++) owner.links[i] = value;
+      return api;
+    },
+    getLinkUrl(offset = 0) { return owner.links[offset] || null; },
+    setFontFamily() { return api; },
+    setFontSize(...args) {
+      owner.fontWrites++;
+      const [start, end, size] = args.length === 1 ? [0, getText().length - 1, args[0]] : args;
+      for (let i = start; i <= end; i++) owner.fontSizes[i] = size;
+      return api;
+    },
+    setBold() { return api; }, setForegroundColor() { return api; }
+  };
+  return api;
+}
+class Paragraph {
+  constructor(text = '') { this.text = text; this.lineSpacing = 112; this.spacingWrites = 0; this.fontSizes = []; this.links = []; this.fontWrites = 0; }
+  getType() { return 'PARAGRAPH'; } asParagraph() { return this; } getText() { return this.text; }
+  setSpacingBefore() { return this; } setSpacingAfter() { return this; }
+  setLineSpacing(value) { this.lineSpacing = value; this.spacingWrites++; return this; }
+  setLeftToRight(value) { this.ltr = value; return this; } setAlignment() { return this; }
+  editAsText() { return textApi(this, () => this.text, text => { this.text = text; }); }
+  copy() { const p = new Paragraph(this.text); Object.assign(p, this, {fontSizes: [...this.fontSizes], links: [...this.links]}); return p; }
+}
+class Cell {
+  constructor(text = '') { this.colSpan = 1; this.fontSizes = []; this.links = []; this.fontWrites = 0; this.children = [new Paragraph(text)]; }
+  getText() { return this.children.map(child => child.getText()).join('\n'); }
+  getNumChildren() { return this.children.length; } getChild(i) { return this.children[i]; } getColSpan() { return this.colSpan; }
+  setText(text) { this.children = [new Paragraph(text)]; this.fontSizes = []; this.links = []; return this; }
+  clear() { this.children = []; return this; }
+  editAsText() { return textApi(this, () => this.getText(), text => this.setText(text)); }
+  appendTable() { const table = new Table([]); this.children.push(new Paragraph(''), table, new Paragraph('')); return table; }
+  copy() {
+    const c = new Cell();
+    Object.assign(c, this, {children: this.children.map(child => child.copy()), fontSizes: [...this.fontSizes], links: [...this.links], row: null});
+    return c;
+  }
+  merge() {
+    const index = this.row.cells.indexOf(this), previous = this.row.getCell(index - 1);
+    assert(index > 0); previous.colSpan += this.colSpan; previous.children.push(...this.children); this.row.removeCell(index); return previous;
+  }
+  setPaddingTop() { return this; } setPaddingBottom() { return this; } setPaddingLeft() { return this; } setPaddingRight() { return this; }
+  setVerticalAlignment() { return this; } setBackgroundColor() { return this; }
+}
+class Row {
+  constructor(values) { this.cells = []; this.removals = 0; values.forEach(value => this.appendTableCell(value)); }
+  getNumCells() { return this.cells.length; } getCell(i) { return this.cells[i]; }
+  appendTableCell(value = '') { const cell = value instanceof Cell ? value : new Cell(value); cell.row = this; this.cells.push(cell); return cell; }
+  removeCell(i) { this.removals++; if (this.failRemovalAt === this.removals) throw new Error('Simulated interrupted removal'); return this.cells.splice(i, 1)[0]; }
+  copy() { return new Row(this.cells.map(cell => cell.copy())); }
+}
+class Table {
+  constructor(values) { this.rows = values.map(values => new Row(values)); this.widths = []; }
+  getType() { return 'TABLE'; } asTable() { return this; }
+  getText() { return this.rows.map(row => row.cells.map(cell => cell.getText()).join('\t')).join('\n'); }
+  getNumRows() { return this.rows.length; } getRow(i) { return this.rows[i]; } getCell(i, j) { return this.getRow(i).getCell(j); }
+  appendTableRow() { const row = new Row([]); this.rows.push(row); return row; }
+  setBorderColor() { return this; } setBorderWidth() { return this; } setColumnWidth(i, width) { this.widths[i] = width; return this; }
+  copy() { const t = new Table([]); t.rows = this.rows.map(row => row.copy()); t.widths = [...this.widths]; return t; }
+}
+function environment(values) {
+  const tables = values ? [new Table(values)] : [], properties = {WRITE_TOKEN: 'test-only'};
+  const env = {tables, properties, saves: 0, failSave: false};
+  const body = {
+    margins: {top: 72, bottom: 72, left: 72, right: 72}, getTables: () => tables,
+    appendTable(values) { const table = new Table(values); tables.push(table); return table; },
+    getPageWidth: () => 612, getMarginLeft() { return this.margins.left; }, getMarginRight() { return this.margins.right; },
+    setMarginTop(v) { this.margins.top = v; return this; }, setMarginBottom(v) { this.margins.bottom = v; return this; },
+    setMarginLeft(v) { this.margins.left = v; return this; }, setMarginRight(v) { this.margins.right = v; return this; }
+  };
+  const ctx = {
+    PropertiesService: {getScriptProperties: () => ({getProperty: key => properties[key] || null, setProperty: (key, value) => { properties[key] = value; }})},
+    LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
+    DocumentApp: {ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'}, VerticalAlignment: {TOP: 'TOP'}, HorizontalAlignment: {LEFT: 'LEFT', RIGHT: 'RIGHT'},
+      openById: () => ({getBody: () => body, saveAndClose() { if (env.failSave) throw new Error('Simulated save failure'); env.saves++; }})},
+    ContentService: {createTextOutput: text => ({setMimeType: () => JSON.parse(text)}), MimeType: {JSON: 'application/json'}}
+  };
+  vm.createContext(ctx); vm.runInContext(sourceCode, ctx);
+  Object.assign(env, {ctx, body, send: payload => ctx.doPost({postData: {contents: JSON.stringify(payload)}})});
+  return env;
+}
+const headers = ['Expression française', 'Arabic', 'English', 'French explanation'];
+const payload = {token: 'test-only', expression: 'New phrase', arabic: 'نص', english: 'Meaning', explanation: 'Explication',
+  source: {title: 'Episode', page_url: 'https://example.com/episode', playback_seconds: 125, link: 'https://example.com/episode'}};
+function nested(row) { return row.getCell(1).children.find(child => child instanceof Table); }
+function footer(row) { return nested(row).getCell(1, 0); }
+function content(row) { return [row.getCell(0).getText(), ...nested(row).getRow(0).cells.map(cell => cell.getText())]; }
+function verifySizes(cell) {
+  assert(cell.getText().startsWith('Open video · '));
+  assert(!cell.getText().includes('\n'), 'Source footer must occupy one text line');
+  assert.equal(cell.fontSizes.length, cell.getText().length);
+  assert(cell.fontSizes.slice(0, 10).every(size => size === 8), 'Only the hyperlink label is small');
+  assert(cell.fontSizes.slice(10).every(size => size === 10), 'Timestamp remains normal 10pt');
+  assert(cell.links.slice(0, 10).every(link => link === 'https://example.com/episode'));
+  assert(cell.links.slice(10).every(link => !link), 'Timestamp must not inherit the hyperlink');
+}
+function verifyLayout(env) {
+  const table = env.tables[0];
+  assert.deepEqual(env.body.margins, {top: 36, bottom: 36, left: 36, right: 36});
+  assert.equal(table.widths.length, 2);
+  assert(Math.abs(table.widths.reduce((a, b) => a + b, 0) - 538) < 0.01);
+  table.rows.forEach((row, index) => {
+    assert.equal(row.getNumCells(), 2, 'Expression cell plus nested detail block; no fifth column');
+    const detail = nested(row);
+    assert.equal(detail.getRow(0).getNumCells(), 3);
+    assert.equal(detail.getNumRows(), index === 0 ? 1 : 2);
+    assert(Math.abs(detail.widths.reduce((a, b) => a + b, 0) - (538 * 0.8 - 2)) < 0.01);
+    const cells = [row.getCell(0), ...detail.getRow(0).cells];
+    if (index > 0) {
+      assert.equal(detail.getRow(1).getNumCells(), 1);
+      assert.equal(footer(row).getColSpan(), 3, 'The URL row must span all three detail columns');
+      cells.push(footer(row));
+    }
+    for (const cell of cells) for (const paragraph of cell.children) assert.equal(paragraph.lineSpacing, 1.12);
+    for (const spacer of row.getCell(1).children.filter(child => child instanceof Paragraph)) assert.equal(spacer.lineSpacing, 1);
+  });
+}
+// Legacy five-column migration preserves multiline/rich text and the underlying source URL/time.
+const env = environment([[...headers, 'Source / time'], ['Old phrase', 'عربي', 'English meaning', 'Explication existante', 'A.long.filename.' + 'WEB-DL.'.repeat(50) + '\n00:02:05\nhttps://example.com/episode']]);
+const oldRow = env.tables[0].getRow(1);
+oldRow.getCell(3).children.push(new Paragraph('Deuxième paragraphe.'));
+oldRow.getCell(1).editAsText().setLinkUrl(0, 1, 'https://example.com/dictionary');
+oldRow.getCell(4).editAsText().setLinkUrl('https://example.com/episode');
+const original = oldRow.cells.slice(0, 4).map(cell => cell.getText());
+assert.equal(env.send({...payload, token: 'invalid'}).ok, false);
+assert.equal(oldRow.getNumCells(), 5);
+assert.equal(env.send({...payload, english: ''}).ok, false);
+let result = env.send(payload);
+assert.equal(result.ok, true); assert.equal(result.layout_version, 4); assert.equal(result.schema_version, 2);
+assert.deepEqual(content(oldRow), original);
+assert.equal(nested(oldRow).getCell(0, 0).editAsText().getLinkUrl(0), 'https://example.com/dictionary');
+assert.equal(footer(oldRow).getText(), 'Open video · 00:02:05'); verifySizes(footer(oldRow));
+assert.equal(env.tables[0].getNumRows(), 3); verifySizes(footer(env.tables[0].getRow(2))); verifyLayout(env);
+const writes = nested(oldRow).getCell(0, 2).fontWrites;
+assert.equal(env.send(payload).duplicate, true); assert.equal(env.tables[0].getNumRows(), 3);
+assert.equal(nested(oldRow).getCell(0, 2).fontWrites, writes, 'Duplicate upload must not reformat old translations');
+verifySizes(footer(env.tables[0].getRow(2)));
+assert.equal(env.send({...payload, expression: 'Old phrase'}).duplicate, true); assert.deepEqual(content(oldRow), original);
+assert.equal(env.send({...payload, source: {...payload.source, playback_seconds: 240}}).duplicate, false);
+assert.equal(env.tables[0].getNumRows(), 4); assert.equal(nested(oldRow).getCell(0, 2).fontWrites, writes);
+assert.equal(env.send({...payload, expression: 'No source', source: {}}).ok, true);
+const count = env.tables[0].getNumRows(); assert.equal(env.send({...payload, expression: 'No source', source: {}}).duplicate, true);
+assert.equal(env.tables[0].getNumRows(), count);
+env.ctx.formatDocument(); env.ctx.formatDocument(); assert.equal(env.tables[0].getNumRows(), count);
+assert.deepEqual(content(oldRow), original); verifySizes(footer(oldRow)); verifyLayout(env);
+assert.equal(env.ctx.source_({page_url: 'javascript:bad'}).link, '');
+assert.equal(env.ctx.source_({page_url: 'https://user:secret@example.com'}).link, '');
+assert.equal(env.ctx.source_({page_url: 'https://youtube.com/watch?v=x', playback_seconds: 125, link: 'https://youtube.com/watch?v=x&t=125s'}).link, 'https://youtube.com/watch?v=x&t=125s');
+console.log('Five-column migration: all four fields/rich links/time preserved; URL footer spans three columns; no extra column; fonts/margins/spacing verified.');
+// Four-column documents and entirely new documents remain supported.
+const legacy = environment([headers, ['Legacy', 'عربي', 'English', 'Français']]);
+legacy.ctx.formatDocument(); assert.equal(footer(legacy.tables[0].getRow(1)).getText(), 'Unavailable'); verifyLayout(legacy);
+const fresh = environment(null); assert.equal(fresh.send(payload).ok, true); verifyLayout(fresh);
+// A failed staged copy leaves original cells/source intact. A retry completes the remaining mixed table.
+const failure = environment([[...headers, 'Source'], ['Keep me', 'Arabic', 'English', 'French', '00:02:05\nhttps://example.com/episode']]);
+const failureRow = failure.tables[0].getRow(1), beforeFailure = failureRow.cells.map(cell => cell.getText());
+const copyOriginal = failureRow.getCell(2).copy;
+failureRow.getCell(2).copy = () => new Cell('CORRUPTED COPY');
+assert.throws(() => failure.ctx.formatDocument(), /copy verification failed/);
+assert.deepEqual(failureRow.cells.map(cell => cell.getText()), beforeFailure, 'Failure must remove staging cell and retain every original');
+failureRow.getCell(2).copy = copyOriginal; failure.ctx.formatDocument(); assert.deepEqual(content(failureRow), beforeFailure.slice(0, 4)); verifySizes(footer(failureRow));
+// Interruption after deleting one old cell is resumable from the verified nested staging copy.
+const interrupted = environment([[...headers, 'Source'], ['Resume', 'Arabic', 'English', 'French', '00:02:05\nhttps://example.com/episode']]);
+const interruptedRow = interrupted.tables[0].getRow(1); interruptedRow.failRemovalAt = 2;
+assert.throws(() => interrupted.ctx.formatDocument(), /interrupted removal/);
+assert.equal(interruptedRow.getNumCells(), 5); interruptedRow.failRemovalAt = null;
+interrupted.ctx.formatDocument(); assert.deepEqual(content(interruptedRow), ['Resume', 'Arabic', 'English', 'French']); verifySizes(footer(interruptedRow));
+// A save failure must not mark the migration complete; retry must not duplicate data.
+const saveFailure = environment([headers, ['Saved', 'Arabic', 'English', 'French']]);
+saveFailure.failSave = true; assert.throws(() => saveFailure.ctx.formatDocument(), /save failure/);
+assert.equal(Object.keys(saveFailure.properties).length, 1);
+saveFailure.failSave = false; saveFailure.ctx.formatDocument(); verifyLayout(saveFailure);
+assert.equal(saveFailure.tables[0].getNumRows(), 2);
+console.log('Four-column/fresh documents, duplicate/new captures, idempotent repair, failed-copy preservation, interrupted removal recovery, and failed-save retry verified.');

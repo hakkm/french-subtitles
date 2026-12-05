@@ -1,0 +1,15 @@
+config.json
+pending/
+.capture.lock
+.capture-*/
+__pycache__/
+jobs/
+*.lock
+*.jsonl
+expressions.json
+.env*
+.clasp.json
+*.png
+*.jpg
+*.jpeg
+*.webp
