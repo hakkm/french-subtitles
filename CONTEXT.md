@@ -11,7 +11,7 @@ French scene-text capture helps language learners collect expressions while watc
 - The receiver writes to the user's own Google Doc. The French expression sits on the left. Arabic, English, and French explanation sit on the right above a merged source footer. The receiver uses the Advanced Docs service to merge the footer and can migrate legacy four- and five-column tables.
 - The optional Chromium extension opens timestamp links in Chrome or Brave and provides a localhost bridge for Timestamp Notes in Obsidian. The separate `retrouver-expression` skill searches the expression collection by meaning and caches the export locally. The skill's current export method requires link-view access. The capture app can write to a private document.
 
-See [setup and test commands](README.md) and the [browser extension guide](extension/README.md).
+See [architecture and data flow](ARCHITECTURE.md), [setup and test commands](README.md), and the [browser extension guide](extension/README.md).
 
 ## Distribution goal
 

@@ -2,6 +2,8 @@
 
 Capture French subtitles or other readable text from a movie scene on KDE. The client uses your signed-in Codex CLI to extract the text, translate it into Arabic and English, and explain it in French. It saves the result to your Google Doc with the source link, playback time, and title when available.
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for the capture pipeline, Google Docs receiver, and combined browser extension.
+
 ## Set up your Google Doc
 
 1. Open your own Google Doc and choose **Extensions → Apps Script**. Copy in [GoogleDocs.gs](GoogleDocs.gs) and replace `YOUR_DOCUMENT_ID` with the ID between `/document/d/` and `/edit` in your document URL.
