@@ -275,3 +275,15 @@ so raw processing completion was not established.
 Successful upload outcomes were logged and entries removed only after receiver
 confirmation. No local code, credentials, endpoint URL, or receiver layout changed.
 Document visual layout was not inspected in this recovery.
+
+## Chrome timestamp extension — 2026-12-06
+
+The optional unpacked extension in `video-timestamp/` seeks an accessible
+HTML video when the page URL includes `__vts_7c94e2b1_seek_seconds`. It searches
+the main page, embedded frames, and open shadow roots for a seekable player.
+The capture client continues to generate its existing source links.
+
+Verified in Chromium with a regular video, a cross-origin embed, a late-loading
+player, and a same-document URL change. The old `videoTime` parameter was ignored.
+Installation in the user's Chrome profile and compatibility with individual
+streaming sites remain unverified.

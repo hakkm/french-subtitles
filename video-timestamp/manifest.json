@@ -1,0 +1,16 @@
+{
+  "manifest_version": 3,
+  "name": "Video Timestamp",
+  "version": "1.0.0",
+  "description": "Open a web video at the time specified by __vts_7c94e2b1_seek_seconds in the page URL.",
+  "minimum_chrome_version": "106",
+  "permissions": ["scripting", "webNavigation"],
+  "host_permissions": ["*://*/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": ["*://*/*"],
+      "js": ["content.js"]
+    }
+  ]
+}

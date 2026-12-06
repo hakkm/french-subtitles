@@ -24,6 +24,10 @@ Point your KDE shortcut at the absolute path to `capture`. A [KDE launcher templ
 
 Raw jobs and translated rows are held locally until their next stage succeeds. Notifications dismiss after four seconds.
 
+## Open a video at a timestamp in Chrome
+
+Install the optional [Video Timestamp extension](video-timestamp/README.md) to open a supported video at a specific playback time. Add `?__vts_7c94e2b1_seek_seconds=90.5` to a video page URL to seek to 1 minute, 30.5 seconds. Use `&` if the URL already has a query string.
+
 ## Find an expression by meaning
 
 Install [retrouver-expression](skills/retrouver-expression) in `~/.agents/skills/`. For OpenClaw, copy the skill to `~/.openclaw/skills/` and adjust the script path in its instructions. It asks for a Google Doc link at first use and caches the exported expressions locally. Its unauthenticated export requires link-view access to the document. The capture app can write to a private document independently of the lookup skill.
