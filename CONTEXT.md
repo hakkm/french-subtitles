@@ -339,3 +339,18 @@ existing source fields to save the resulting hyperlink.
 All 26 Python tests and the receiver suite passed, including a queued upload
 with a fractional timestamp and a check of the resulting footer hyperlink.
 A live Google Doc write was not performed.
+
+## Missing source link during a playback state change
+
+Brave can report a playing video and its position without a URL while Plasma
+Browser Integration still reports the same video as paused with the page URL.
+Capture now uses the paused Plasma URL when there is one playing source and one
+Plasma candidate with a matching duration (within 250 ms) and position (within
+one second). The upload uses the playing source's recorded position. Acquisition
+logs record whether a URL and position were available.
+
+Reproduced the missing link with metadata from the active Brave episode and
+simulated a playback state disagreement. The installed capture recovered the
+episode URL and sent it with the timestamp parameter to a mock receiver. All
+28 Python tests and the receiver suite passed. Restarted the idle installed
+worker. No live Google Doc write was performed.

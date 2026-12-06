@@ -234,7 +234,9 @@ def enqueue(args):
         atomic_write(staging / 'job.json', json.dumps(metadata))
         os.rename(staging, jobs / job_id)
         sync_directory(jobs)
-        event(job_id, 'acquisition', metadata['acquisition'], outcome='queued')
+        event(job_id, 'acquisition', metadata['acquisition'], outcome='queued',
+              source_has_url=bool(source_metadata.get('page_url')),
+              source_has_timestamp=source_metadata.get('playback_seconds') is not None)
         return job_id
     except BaseException:
         shutil.rmtree(staging, ignore_errors=True)

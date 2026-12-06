@@ -72,7 +72,7 @@ def choose_source(players):
         source = {'title': str(title)[:1000], 'page_url': url, 'playback_seconds': seconds,
                   'timestamp': timestamp(seconds), 'link': source_link(url, seconds), 'player': name}
         candidates.append((properties['PlaybackStatus'] == 'Playing', bool(url),
-                           'plasma-browser-integration' in name, source))
+                           'plasma-browser-integration' in name, source, metadata.get('mpris:length')))
     if not candidates:
         return {}
     # KDE's extension tracks the most recently used browser video and includes its
@@ -85,7 +85,26 @@ def choose_source(players):
     titles = {row[3]['title'] for row in pool if row[3]['title']}
     if len(titles) > 1:
         return {'unavailable_reason': 'Several browser videos are active; source is ambiguous.'}
-    return max(pool, key=lambda row: row[:3])[3]
+    _, has_url, is_integrated, source, duration = max(pool, key=lambda row: row[:3])
+    position = source['playback_seconds']
+    if has_url or is_integrated or len(playing) != 1 or position is None or not isinstance(duration, int) or duration <= 0:
+        return source
+
+    # Chromium and Plasma can report different playback states for the same video.
+    # Require matching duration and position before borrowing a paused tab's URL.
+    matches = [
+        other for active, has_page, plasma, other, length in candidates
+        if not active and has_page and plasma and isinstance(length, int) and length > 0
+        and abs(length - duration) <= 250_000
+        and other['playback_seconds'] is not None
+        and abs(other['playback_seconds'] - position) <= 1
+    ]
+    if len(matches) == 1:
+        page = matches[0]
+        source = {**source, 'page_url': page['page_url'],
+                  'title': page['title'] or source['title'],
+                  'link': source_link(page['page_url'], position)}
+    return source
 
 
 def capture_source():
