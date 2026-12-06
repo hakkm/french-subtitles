@@ -57,6 +57,7 @@ async function seek(tabId, url, seconds) {
 }
 
 chrome.runtime.onMessage.addListener((message, sender, respond) => {
+  if (message?.type !== 'seek-from-url') return;
   const { seconds, url } = message;
   if (sender.frameId !== 0 || sender.tab?.id === undefined ||
       typeof url !== 'string' || !Number.isFinite(seconds) || seconds < 0) return;

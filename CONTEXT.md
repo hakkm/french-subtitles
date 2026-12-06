@@ -287,3 +287,13 @@ Verified in Chromium with a regular video, a cross-origin embed, a late-loading
 player, and a same-document URL change. The old `videoTime` parameter was ignored.
 Installation in the user's Chrome profile and compatibility with individual
 streaming sites remain unverified.
+
+## Combined timestamp extension
+
+The unpacked extension now lives in `extension/` and includes the Timestamp
+Notes localhost bridge for YouTube controls. Existing timestamp links use the
+same query parameter. Setup is documented in `extension/README.md`.
+
+The same extension code loaded in an isolated Brave profile and sought to 5.5
+seconds on a local video. The 25 capture tests, receiver checks, and three bridge
+tests passed. Live Obsidian-to-YouTube playback remains unverified.

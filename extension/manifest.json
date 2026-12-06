@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "Video Timestamp and Notes Bridge",
+  "version": "1.0.0",
+  "description": "Open videos at a timestamp and control YouTube playback from Timestamp Notes.",
+  "minimum_chrome_version": "106",
+  "permissions": ["scripting", "webNavigation", "tabs", "storage"],
+  "host_permissions": ["*://*/*"],
+  "background": { "service_worker": "background.js", "type": "module" },
+  "content_scripts": [
+    {
+      "matches": ["*://*/*"],
+      "js": ["timestamp-content.js"]
+    },
+    {
+      "matches": ["https://www.youtube.com/*", "https://youtu.be/*"],
+      "js": ["content-script.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "commands": {
+    "toggle-youtube-fullscreen": {
+      "description": "Toggle fullscreen for the active YouTube video"
+    }
+  },
+  "options_page": "options.html"
+}

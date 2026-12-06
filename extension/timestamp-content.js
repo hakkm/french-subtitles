@@ -24,6 +24,7 @@ setInterval(async () => {
   current.busy = true;
   try {
     const applied = await chrome.runtime.sendMessage({
+      type: 'seek-from-url',
       seconds: current.seconds,
       url: current.url,
     });

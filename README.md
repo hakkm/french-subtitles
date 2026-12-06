@@ -24,9 +24,9 @@ Point your KDE shortcut at the absolute path to `capture`. A [KDE launcher templ
 
 Raw jobs and translated rows are held locally until their next stage succeeds. Notifications dismiss after four seconds.
 
-## Open a video at a timestamp in Chrome
+## Browser extension
 
-Install the optional [Video Timestamp extension](video-timestamp/README.md) to open a supported video at a specific playback time. Add `?__vts_7c94e2b1_seek_seconds=90.5` to a video page URL to seek to 1 minute, 30.5 seconds. Use `&` if the URL already has a query string.
+The optional combined extension opens timestamp links in Chrome or Brave and lets the Timestamp Notes Obsidian plugin control YouTube playback through its localhost bridge. See the [extension setup guide](extension/README.md).
 
 ## Find an expression by meaning
 
