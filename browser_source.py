@@ -1,6 +1,7 @@
 """Read browser video metadata from KDE's existing MPRIS session interface."""
 import math
-from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
+from decimal import Decimal
+from urllib.parse import parse_qsl, unquote_plus, urlencode, urlsplit, urlunsplit
 
 
 def safe_page_url(value):
@@ -34,6 +35,23 @@ def source_link(url, seconds):
             params.append(('start' if parts.path.startswith('/embed/') else 't', str(int(seconds))))
             return urlunsplit(parts._replace(query=urlencode(params)))
     return url
+
+
+def timestamped_link(url, seconds):
+    """Build the URL the layout-6 receiver can store as its video link."""
+    if not timestamp(seconds):
+        return ''
+    url = source_link(url, seconds)
+    if not url:
+        return ''
+
+    parts = urlsplit(url)
+    parameter = '__vts_7c94e2b1_seek_seconds'
+    query = [item for item in parts.query.split('&')
+             if item and unquote_plus(item.partition('=')[0]) != parameter]
+    query.append(f'{parameter}={Decimal(str(abs(seconds))):f}')
+    link = urlunsplit(parts._replace(query='&'.join(query)))
+    return safe_page_url(link) or url
 
 
 def choose_source(players):

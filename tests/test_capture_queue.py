@@ -114,6 +114,24 @@ class QueueTests(unittest.TestCase):
             for t in threads: t.join()
         self.assertEqual(maximum, 1)
 
+    def test_queued_capture_uploads_timestamped_video_link(self):
+        from test_source_pipeline import CONFIG, HEALTH, SAVED, Response, queued_row
+
+        path = queued_row(self.root)
+        row = json.loads(path.read_text())
+        row['source'] = {'page_url': 'https://example.com/episode?audio=fr%20CA&__vts_7c94e2b1_seek_seconds=9#player',
+                         'playback_seconds': 125.25}
+        path.write_text(json.dumps(row))
+
+        with patch.object(c.urllib.request, 'urlopen', side_effect=[Response(HEALTH), Response(SAVED)]) as network:
+            self.assertEqual(c.upload_pending(CONFIG), 1)
+
+        request = network.call_args_list[1].args[0]
+        source = json.loads(request.data)['source']
+        link = 'https://example.com/episode?audio=fr%20CA&__vts_7c94e2b1_seek_seconds=125.25#player'
+        self.assertEqual(source, {'page_url': link, 'link': link, 'playback_seconds': 125.25})
+        self.assertFalse(path.exists())
+
     def test_installed_receiver_guards(self):
         # Reuse existing receiver fixtures against installed code, not upgrade copy.
         import test_source_pipeline as old

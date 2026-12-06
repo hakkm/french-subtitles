@@ -327,3 +327,15 @@ same query parameter. Setup is documented in `extension/README.md`.
 The same extension code loaded in an isolated Brave profile and sought to 5.5
 seconds on a local video. The 25 capture tests, receiver checks, and three bridge
 tests passed. Live Obsidian-to-YouTube playback remains unverified.
+
+## Seekable links in Google Docs
+
+The upload client adds `__vts_7c94e2b1_seek_seconds` to the source URL using
+the playback position stored with the capture. This applies to newly captured
+and already queued entries with a URL and timestamp. YouTube links also retain
+their native start-time parameter. The schema-2/layout-6 receiver uses its
+existing source fields to save the resulting hyperlink.
+
+All 26 Python tests and the receiver suite passed, including a queued upload
+with a fractional timestamp and a check of the resulting footer hyperlink.
+A live Google Doc write was not performed.

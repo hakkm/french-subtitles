@@ -1,7 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
-sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'upgrade'))
+sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from browser_source import choose_source, source_link, timestamp, safe_page_url
 
 def player(name='plasma-browser-integration',title='Episode',url='https://example.com/episode',position=1945523691,status='Paused'):

@@ -26,7 +26,7 @@ Raw jobs and translated rows are held locally until their next stage succeeds. N
 
 ## Browser extension
 
-The optional combined extension opens timestamp links in Chrome or Brave and lets the Timestamp Notes Obsidian plugin control YouTube playback through its localhost bridge. See the [extension setup guide](extension/README.md).
+When the capture has both a video URL and a playback position, the **Open video** link in Google Docs includes `__vts_7c94e2b1_seek_seconds` with the position recorded when you pressed the shortcut. The optional combined extension opens timestamp links in Chrome or Brave and lets the Timestamp Notes Obsidian plugin control YouTube playback through its localhost bridge. See the [extension setup guide](extension/README.md).
 
 ## Find an expression by meaning
 

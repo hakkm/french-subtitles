@@ -16,7 +16,7 @@ import time
 import urllib.request
 import urllib.parse
 from datetime import datetime
-from browser_source import capture_source
+from browser_source import capture_source, timestamped_link
 
 ROOT = Path(__file__).resolve().parent
 _notification_id = None
@@ -141,8 +141,14 @@ def _upload_pending(config):
     for path in paths:
         try:
             row = json.loads(path.read_text(encoding='utf-8'))
+            source = row.get('source', {})
+            if isinstance(source, dict):
+                link = timestamped_link(source.get('page_url'), source.get('playback_seconds'))
+                if link:
+                    # The receiver uses page_url on general sites and link on YouTube.
+                    source = {**source, 'page_url': link, 'link': link}
             payload = {**{k: row[k] for k in FIELDS}, 'token': config['write_token'],
-                       'source': row.get('source', {})}
+                       'source': source}
             request = urllib.request.Request(config['web_app_url'],
                         data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                         headers={'Content-Type': 'application/json'}, method='POST')

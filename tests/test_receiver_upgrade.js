@@ -196,6 +196,13 @@ console.log('Five-column migration: all four fields/rich links/time preserved; U
 const legacy = environment([headers, ['Legacy', 'عربي', 'English', 'Français']]);
 legacy.ctx.formatDocument(); assert.equal(footer(legacy.tables[0].getRow(1)).getText(), 'Unavailable'); verifyLayout(legacy);
 const fresh = environment(null); assert.equal(fresh.send(payload).ok, true); verifyLayout(fresh);
+const timestampedUrl = 'https://example.com/episode?audio=fr%20CA&__vts_7c94e2b1_seek_seconds=125.25#player';
+const timestamped = environment(null);
+assert.equal(timestamped.send({...payload, source: {...payload.source, page_url: timestampedUrl,
+  link: timestampedUrl, playback_seconds: 125.25}}).ok, true);
+const timestampedFooter = footer(timestamped.tables[0].getRow(1));
+assert.equal(timestampedFooter.editAsText().getLinkUrl(0), timestampedUrl);
+assert.equal(timestampedFooter.getText(), 'Open video · 00:02:05 · Episode · example.com');
 // A failed staged copy leaves original cells/source intact. A retry completes the remaining mixed table.
 const failure = environment([[...headers, 'Source'], ['Keep me', 'Arabic', 'English', 'French', '00:02:05\nhttps://example.com/episode']]);
 const failureRow = failure.tables[0].getRow(1), beforeFailure = failureRow.cells.map(cell => cell.getText());
