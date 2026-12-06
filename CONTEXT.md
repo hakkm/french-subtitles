@@ -1,6 +1,36 @@
-# Repository snapshot
+# Project context
 
-This repository bundles the current KDE client, layout-6 receiver, lookup skill, tests, and historical source snapshots. Live identifiers are represented by placeholders. See README.md for setup on your own Google Doc. The 25 Python tests and the JavaScript receiver suite passed on this snapshot.
+## Purpose
+
+French scene-text capture helps language learners collect expressions while watching films and shows. Press a KDE shortcut when a subtitle, sign, letter, or phone message is visible. The app extracts the original French, translates it into Arabic and English, and explains it in French. The saved entry includes the video link, playback time, and captured title when available so the learner can revisit the scene.
+
+## How it works today
+
+- The KDE launcher runs `capture`. The Python client records browser playback metadata through KDE Plasma Integration, captures the current monitor with Spectacle, and queues the image locally. It uses the user's signed-in Codex CLI for text extraction and translation.
+- The client keeps translated entries locally until the Google Apps Script receiver confirms the save. It checks for schema 2 and layout 6 or newer before posting. `capture --retry` retries failed work with the original capture and source metadata.
+- The receiver writes to the user's own Google Doc. The French expression sits on the left. Arabic, English, and French explanation sit on the right above a merged source footer. The receiver uses the Advanced Docs service to merge the footer and can migrate legacy four- and five-column tables.
+- The optional Chromium extension opens timestamp links in Chrome or Brave and provides a localhost bridge for Timestamp Notes in Obsidian. The separate `retrouver-expression` skill searches the expression collection by meaning and caches the export locally. The skill's current export method requires link-view access. The capture app can write to a private document.
+
+See [setup and test commands](README.md) and the [browser extension guide](extension/README.md).
+
+## Distribution goal
+
+The first release is for Linux users on KDE Plasma. Each user signs in with their own Codex account and connects their own Google Doc. The workflow uses each user's local queue and Apps Script deployment. Screenshots are sent to Codex for analysis, and translated text and source metadata are sent to Google Docs. Tokens, screenshots, queued entries, document identifiers, and expression caches belong in the user's own configuration or storage.
+
+The source is available in GitHub, but setup still requires manually configuring Apps Script, creating a deployment, entering a token, and wiring the desktop shortcut. The current checkout is a working source distribution. An installer and first-run experience for new users remain to be built.
+
+## First external beta
+
+1. Package the KDE launcher and client. Keep configuration and queued captures in per-user directories so upgrades preserve them.
+2. Add guided setup that checks desktop dependencies and Codex sign-in, walks the user through connecting their own Google Doc, and verifies the receiver before the first capture.
+3. Make queued and failed work visible. Add worker recovery, retry temporary upload failures, and use the existing capture ID to recognize retried uploads after a lost response.
+4. Run the local suites in CI and verify the full workflow against a staging Google Doc. Test from a clean KDE install with a new user's own accounts, including offline capture, restart, retry, and upgrade.
+
+The beta is ready when a new KDE user can install the app, connect their own Google Doc without editing source files, save a real scene with its timestamp, and recover a failed upload from the local queue.
+
+## Historical implementation notes
+
+The entries below describe earlier versions and the original deployment. Dates, test results, and deployment observations apply to the snapshots described there.
 
 # French subtitle shortcut — current state, 2026-10-25
 
