@@ -6,6 +6,13 @@ const get = id => document.getElementById(id);
 const provider = get('provider');
 const langIds = ['source', 'target1', 'target2', 'explanation'];
 const knownCodes = new Set(LANGUAGE_CATALOG.map(item => item.code));
+const PRESETS = {
+  'fr-ar-en': {source: 'fr', target1: 'ar', target2: 'en', explanation: 'fr'},
+  'en-ar-en': {source: 'en', target1: 'ar', target2: '', explanation: 'en'},
+  'es-en': {source: 'es', target1: 'en', target2: '', explanation: ''},
+  'ja-en': {source: 'ja', target1: 'en', target2: '', explanation: 'en'}
+};
+
 let initialized = false;
 let activeProvider;
 let savedGeminiKey = false;
@@ -34,8 +41,8 @@ function link(id, url) {
 
 function langLabel(code) {
   if (!code) return '';
-  if (code === 'auto') return 'Auto-detect';
-  if (code === 'source') return 'Same as source';
+  if (code === 'auto') return 'Auto';
+  if (code === 'source') return 'Source';
   return languageInfo(code)?.label || code;
 }
 
@@ -46,12 +53,80 @@ function configSummary(languages) {
   return `${langLabel(cfg.source)} → ${targets}${expl}`;
 }
 
+function renderLangBadges(languages) {
+  const cfg = normalizeLanguages(languages);
+  const wrap = document.createElement('div');
+  wrap.className = 'lang-badges';
+  const tag = text => {
+    const span = document.createElement('span');
+    span.className = 'lang-tag';
+    span.textContent = text;
+    return span;
+  };
+  const arrow = document.createElement('span');
+  arrow.className = 'lang-arrow';
+  arrow.textContent = ' → ';
+  wrap.append(tag(langLabel(cfg.source)), arrow, tag(langLabel(cfg.target1)));
+  if (cfg.target2) {
+    const plus = document.createElement('span');
+    plus.className = 'lang-arrow';
+    plus.textContent = ' + ';
+    wrap.append(plus, tag(langLabel(cfg.target2)));
+  }
+  if (cfg.explanation) {
+    const note = document.createElement('span');
+    note.className = 'lang-note';
+    note.textContent = `(${langLabel(cfg.explanation)} notes)`;
+    wrap.append(note);
+  }
+  return wrap;
+}
+
+function renderMiniDocPreview(spec) {
+  const container = get('doc-mini-preview');
+  container.innerHTML = '';
+  const detailCount = spec.details.length;
+  const colTemplate = detailCount === 1 ? '1fr' : detailCount === 2 ? '42fr 58fr' : '27.5fr 27.5fr 45fr';
+
+  const makeRow = (isHeader) => {
+    const row = document.createElement('div');
+    row.className = 'mini-doc-row';
+    const expr = document.createElement('div');
+    expr.className = 'mini-doc-expr';
+    if (spec.expressionRtl) expr.style.direction = 'rtl';
+    expr.textContent = isHeader ? spec.expressionHeader : spec.sampleText;
+    const right = document.createElement('div');
+    right.className = 'mini-doc-details';
+    const cols = document.createElement('div');
+    cols.className = 'mini-doc-cols';
+    cols.style.gridTemplateColumns = colTemplate;
+    spec.details.forEach(item => {
+      const cell = document.createElement('div');
+      cell.className = `mini-doc-col${isHeader ? ' head' : ''}${item.rtl ? ' rtl' : ''}`;
+      cell.textContent = isHeader ? item.header
+        : item.rtl ? 'الترجمة هنا…'
+        : item.kind === 'explanation' ? 'Brief explanation…' : 'Translation here…';
+      cols.append(cell);
+    });
+    right.append(cols);
+    if (!isHeader) {
+      const footer = document.createElement('div');
+      footer.className = 'mini-doc-footer';
+      footer.innerHTML = '<span>Open video</span> · 00:02:14 · Episode title · site.com';
+      right.append(footer);
+    }
+    row.append(expr, right);
+    return row;
+  };
+  container.append(makeRow(true), makeRow(false));
+}
+
 function populateLanguageSelects() {
   const extras = {
     source: [{value: 'auto', label: 'Auto-detect'}],
     target1: [],
     target2: [{value: '', label: 'None'}],
-    explanation: [{value: '', label: 'None'}, {value: 'source', label: 'Same as source language'}]
+    explanation: [{value: '', label: 'None'}, {value: 'source', label: 'Same as source'}]
   };
   for (const field of langIds) {
     const select = get(`lang-${field}`);
@@ -109,9 +184,9 @@ function loadConfigIntoForm(config, isNew = false) {
   for (const field of langIds) setLanguageField(field, langs[field]);
   docNameEdited = false;
   get('config-editor-title').textContent = isNew
-    ? 'Add new language configuration'
-    : `Edit configuration (${configSummary(langs)})`;
-  get('save-languages').textContent = isNew ? 'Add config' : 'Save config';
+    ? 'New language workspace'
+    : `Editing workspace: ${configSummary(langs)}`;
+  get('save-languages').textContent = isNew ? 'Add workspace' : 'Save workspace';
   get('cancel-new-config').hidden = !isNew;
   if (connectedDocs.length > 0) {
     get('lang-doc').value = isNew ? '' : (config?.docId || '');
@@ -128,7 +203,6 @@ function renderConfigsTable() {
     if (isActive) tr.className = 'is-active';
     tr.dataset.configId = config.id;
 
-    // Status cell
     const statusTd = document.createElement('td');
     if (isActive) {
       const pill = document.createElement('span');
@@ -146,20 +220,20 @@ function renderConfigsTable() {
           const saved = normalizeLanguages(reply.languages || config.languages);
           await chrome.storage.local.set({sceneLanguages: saved});
           loadConfigIntoForm({...config, languages: saved}, false);
-          return `Switched active config to ${configSummary(saved)}.`;
+          return `Active workspace: ${configSummary(saved)}.`;
         });
       });
       statusTd.append(useBtn);
     }
     tr.append(statusTd);
 
-    // Language config cell
     const langTd = document.createElement('td');
-    langTd.textContent = configSummary(config.languages);
+    langTd.append(renderLangBadges(config.languages));
     tr.append(langTd);
 
-    // Google Doc cell (dropdown of connected Docs + Open link)
     const docTd = document.createElement('td');
+    const docWrap = document.createElement('div');
+    docWrap.className = 'doc-cell';
     if (connectedDocs.length > 0) {
       const select = document.createElement('select');
       select.setAttribute('aria-label', `Google Doc for ${configSummary(config.languages)}`);
@@ -178,26 +252,28 @@ function renderConfigsTable() {
         void submit(select, 'languages-result', async () => {
           await call('set_config_doc', {configId: config.id, docId: select.value});
           const chosen = connectedDocs.find(d => d.id === select.value);
-          return chosen ? `Assigned “${chosen.name}” to ${configSummary(config.languages)}.` : 'Unassigned Google Doc.';
+          return chosen ? `Assigned “${chosen.name}”.` : 'Unassigned Google Doc.';
         });
       });
-      docTd.append(select);
+      docWrap.append(select);
       const assigned = connectedDocs.find(d => d.id === config.docId);
       if (assigned?.document) {
-        const spacer = document.createTextNode(' ');
         const a = document.createElement('a');
         a.href = assigned.document;
         a.target = '_blank';
         a.rel = 'noreferrer';
         a.textContent = 'Open';
-        docTd.append(spacer, a);
+        docWrap.append(a);
       }
     } else {
-      docTd.textContent = 'Not connected';
+      const empty = document.createElement('span');
+      empty.className = 'hint';
+      empty.textContent = 'Not connected';
+      docWrap.append(empty);
     }
+    docTd.append(docWrap);
     tr.append(docTd);
 
-    // Actions cell
     const actionsTd = document.createElement('td');
     const wrap = document.createElement('div');
     wrap.className = 'row-actions';
@@ -213,13 +289,13 @@ function renderConfigsTable() {
     if (savedConfigs.length > 1) {
       const removeBtn = document.createElement('button');
       removeBtn.type = 'button';
-      removeBtn.className = 'secondary';
+      removeBtn.className = 'ghost';
       removeBtn.textContent = 'Remove';
       removeBtn.addEventListener('click', () => {
         void submit(removeBtn, 'languages-result', async () => {
           const reply = await call('delete_config', {configId: config.id});
           if (reply.languages) await chrome.storage.local.set({sceneLanguages: normalizeLanguages(reply.languages)});
-          return 'Configuration removed.';
+          return 'Workspace removed.';
         });
       });
       wrap.append(removeBtn);
@@ -234,14 +310,14 @@ function populateDocSelects() {
   const hasDocs = connectedDocs.length > 0;
   get('doc-selector').hidden = !hasDocs;
   get('lang-doc-row').hidden = !hasDocs;
-  get('add-doc-for-lang').hidden = !googleSetupAvailable && !hasDocs;
+  get('add-doc-for-lang').hidden = googleSetupAvailable || !hasDocs;
   const activeSelect = get('active-doc');
   const langSelect = get('lang-doc');
   activeSelect.innerHTML = '';
   langSelect.innerHTML = '';
   const noneOpt = document.createElement('option');
   noneOpt.value = '';
-  noneOpt.textContent = 'None (add a new Doc below)';
+  noneOpt.textContent = 'None — create or connect a new Doc';
   langSelect.append(noneOpt);
   for (const doc of connectedDocs) {
     const o1 = document.createElement('option');
@@ -273,7 +349,8 @@ function updateLanguagePreview() {
   const ocrMode = spec.ocrLang === 'fra' ? 'Local OCR (French) + AI fallback'
     : spec.ocrLang === 'eng' ? 'Local OCR (English) + AI fallback'
     : 'AI vision directly when no captions are found';
-  get('lang-preview').textContent = `Columns: ${spec.headers.join(' | ')} · Image capture: ${ocrMode}.`;
+  get('lang-preview').textContent = `${spec.headers.join(' | ')} · ${ocrMode}`;
+  renderMiniDocPreview(spec);
   const nameInput = get('doc-name');
   if (!docNameEdited || !nameInput.value.trim()) {
     nameInput.value = spec.docTitle;
@@ -336,14 +413,15 @@ async function refresh() {
     providerFields();
     feedback('companion', browserOnly ? 'Browser-only capture' : 'Desktop companion connected.', 'success');
     get('auto-setup').hidden = !state.googleSetupAvailable;
+    get('auto-setup-hint').hidden = !state.googleSetupAvailable;
     get('provision').textContent = state.googleSetupStarted ? 'Resume Google setup'
       : state.googleConnected ? 'Add new Google Doc'
       : browserOnly ? 'Sign in with Google' : 'Create Google Doc and deploy script';
     const activeDoc = connectedDocs.find(doc => doc.id === activeDocId);
     const googleMessage = state.googleConnected ? 'Google Docs connected.'
       : state.googleSetupAvailable ? 'Create a Doc and connect it to the capture app.'
-      : state.googleSetupError || (browserOnly ? 'Google sign-in needs a build configured with a Google OAuth client. You can connect an existing deployment below.'
-        : 'Add a Google Cloud Desktop OAuth client to create a Doc automatically, or connect an existing deployment below.');
+      : state.googleSetupError || (browserOnly ? 'Connect an existing deployment below.'
+        : 'Add a Google Cloud Desktop OAuth client or connect a deployment below.');
     feedback('google-state', googleMessage, state.googleConnected ? 'success' : state.googleSetupError ? 'error' : '');
     link('document-link', state.document || activeDoc?.document);
     link('script-link', state.script);
@@ -410,6 +488,16 @@ for (const field of langIds) {
   });
   get(`lang-${field}-custom`).addEventListener('input', updateLanguagePreview);
 }
+for (const chip of document.querySelectorAll('.chip[data-preset]')) {
+  chip.addEventListener('click', () => {
+    const preset = PRESETS[chip.dataset.preset];
+    if (!preset) return;
+    for (const field of langIds) setLanguageField(field, preset[field]);
+    docNameEdited = false;
+    feedback('languages-result', '');
+    updateLanguagePreview();
+  });
+}
 get('doc-name').addEventListener('input', () => {
   docNameEdited = Boolean(get('doc-name').value.trim());
 });
@@ -435,16 +523,12 @@ get('languages-form').addEventListener('submit', event => {
     await chrome.storage.local.set({sceneLanguages: saved});
     const wasNew = creatingNewConfig;
     loadConfigIntoForm(reply.config || {id: reply.activeConfigId, languages: saved, docId: reply.activeDocId}, false);
-    return wasNew ? 'New language configuration added.' : 'Language configuration saved.';
+    return wasNew ? 'New workspace added.' : 'Workspace saved.';
   });
 });
-get('add-doc-for-lang').addEventListener('click', event => {
-  if (googleSetupAvailable) {
-    void runProvision(event.currentTarget, 'google-result');
-  } else {
-    get('google-deployment').open = true;
-    get('doc-name').focus();
-  }
+get('add-doc-for-lang').addEventListener('click', () => {
+  get('google-deployment').open = true;
+  get('doc-name').focus();
 });
 get('active-doc').addEventListener('change', event => {
   const docId = event.currentTarget.value;
