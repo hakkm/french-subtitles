@@ -1,5 +1,5 @@
 // This function is injected into each accessible frame and runs in isolation.
-export function readScene() {
+export function readScene(preferredLang = 'fr') {
   const viewport = {viewportWidth: innerWidth, viewportHeight: innerHeight};
   const children = [...document.querySelectorAll('iframe, frame')].filter(frame => frame.getClientRects().length)
     .map(frame => {
@@ -24,7 +24,9 @@ export function readScene() {
   const playback = video.currentTime;
   const tracks = Array.from(video.textTracks).filter(track =>
     track.mode !== 'disabled' && track.activeCues?.length && ['captions', 'subtitles'].includes(track.kind));
-  const track = tracks.find(track => /^fr(?:-|$)/i.test(track.language)) ||
+  const langCode = typeof preferredLang === 'string' && /^[a-z]{2,3}$/i.test(preferredLang) ? preferredLang.toLowerCase() : '';
+  const langMatch = langCode ? new RegExp(`^${langCode}(?:-|$)`, 'i') : null;
+  const track = (langMatch && tracks.find(track => langMatch.test(track.language))) ||
     tracks.find(track => track.mode === 'showing') || tracks[0];
   const cues = Array.from(track?.activeCues || []);
   let text = cues.map(cue => {
@@ -32,11 +34,13 @@ export function readScene() {
     return typeof cue.text === 'string' ? cue.text.trim() : '';
   }).filter(Boolean).join('\n');
   if (!text) {
-    const player = video.closest('.html5-video-player, .video-js, .jwplayer');
-    text = player ? [...player.querySelectorAll(
-      '.ytp-caption-segment, .vjs-text-track-cue, .jw-text-track-cue'
-    )].filter(el => el.getClientRects().length && el.checkVisibility?.() !== false)
-      .map(el => el.textContent.trim()).filter(Boolean).join('\n') : '';
+    const player = video.closest('.html5-video-player, .video-js, .jwplayer, .plyr, .shaka-video-container');
+    const selectors = '.ytp-caption-segment, .vjs-text-track-cue, .jw-text-track-cue, .shaka-text-container span, .plyr__captions, .vp-telecaptions span';
+    const root = player || document;
+    const overlaySelectors = player ? selectors : `${selectors}, .player-timedtext-text-container, .atvwebplayersdk-captions-text`;
+    text = [...root.querySelectorAll(overlaySelectors)]
+      .filter(el => el.getClientRects().length && el.checkVisibility?.() !== false)
+      .map(el => el.textContent.trim()).filter(Boolean).join('\n');
   }
 
   let image = '';

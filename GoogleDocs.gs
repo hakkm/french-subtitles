@@ -2,7 +2,9 @@
 const DOCUMENT_ID = 'YOUR_DOCUMENT_ID';
 const PROVISIONED_WRITE_TOKEN = '';
 const HEADERS = ['Expression française', 'الترجمة العربية', 'English translation', 'Explication en français'];
-const LAYOUT_VERSION = '6';
+const COLUMN_RTL = [false, true, false, false];
+const SOURCE_LOCALE = 'fr';
+const LAYOUT_VERSION = '7';
 const LAYOUT_PROPERTY = 'TABLE_LAYOUT_VERSION_' + DOCUMENT_ID;
 
 function setup() {
@@ -16,7 +18,38 @@ function setup() {
 function doGet() {
   // Read-only version check; never open or modify the document for this request.
   return reply_({ok: true, service: 'french-text-capture', schema_version: 2,
-    layout_version: Number(LAYOUT_VERSION), connection_check: true, message: 'Use POST to save. No document content is exposed.'});
+    layout_version: Number(LAYOUT_VERSION), connection_check: true, flexible_columns: true,
+    message: 'Use POST to save. No document content is exposed.'});
+}
+
+function extractEntry_(payload) {
+  if (typeof payload.expression !== 'string' || !payload.expression.trim() || payload.expression.length > 6000) {
+    return null;
+  }
+  let details = null;
+  if (Array.isArray(payload.details) && payload.details.length >= 1 && payload.details.length <= 3) {
+    if (payload.details.every(v => typeof v === 'string' && v.trim() && v.length <= 6000)) {
+      details = payload.details.map(v => v.trim());
+    }
+  } else {
+    const keys = ['arabic', 'english', 'explanation'];
+    if (keys.every(k => typeof payload[k] === 'string' && payload[k].trim() && payload[k].length <= 6000)) {
+      details = keys.map(k => payload[k].trim());
+    }
+  }
+  if (!details) return null;
+  const expectedHeaders = details.length + 1;
+  const headers = Array.isArray(payload.headers) && payload.headers.length === expectedHeaders &&
+    payload.headers.every(h => typeof h === 'string' && h.trim() && h.length <= 120)
+    ? payload.headers.map(h => h.trim())
+    : (HEADERS.length === expectedHeaders ? HEADERS.slice() : ['Expression'].concat(details.map((_, i) => 'Column ' + (i + 1))));
+  const columnRtl = Array.isArray(payload.column_rtl) && payload.column_rtl.length === expectedHeaders &&
+    payload.column_rtl.every(v => typeof v === 'boolean')
+    ? payload.column_rtl.slice()
+    : (COLUMN_RTL.length === expectedHeaders ? COLUMN_RTL.slice() : null);
+  const locale = typeof payload.source_locale === 'string' && /^[a-z]{2,3}(?:-[a-z0-9]{2,8})?$/i.test(payload.source_locale)
+    ? payload.source_locale : SOURCE_LOCALE;
+  return {expression: payload.expression.trim(), details: details, headers: headers, columnRtl: columnRtl, locale: locale};
 }
 
 function doPost(e) {
@@ -34,9 +67,9 @@ function doPost(e) {
       return reply_({ok: false, error: String(error)});
     }
   }
-  const keys = ['expression', 'arabic', 'english', 'explanation'];
-  if (!keys.every(k => typeof payload[k] === 'string' && payload[k].trim() && payload[k].length <= 6000)) {
-    return reply_({ok: false, error: 'Four nonempty text fields are required'});
+  const entry = extractEntry_(payload);
+  if (!entry) {
+    return reply_({ok: false, error: 'An expression and 1 to 3 nonempty detail fields are required'});
   }
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return reply_({ok: false, error: 'Busy; retry later'});
@@ -50,36 +83,42 @@ function doPost(e) {
       return reply_({ok: true, duplicate: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
     }
     const body = doc.getBody();
-    let table = findTable_(body);
+    let table = findTable_(body, entry.headers[0]);
     let needsLayout = properties.getProperty(LAYOUT_PROPERTY) !== LAYOUT_VERSION;
     if (!table) {
-      table = body.appendTable([[HEADERS[0], '']]);
-      createDetails_(table.getCell(0, 1), HEADERS.slice(1), null);
+      table = body.appendTable([[entry.headers[0], '']]);
+      createDetails_(table.getCell(0, 1), entry.headers.slice(1), null);
       needsLayout = true;
     }
     if (migrateTable_(table)) needsLayout = true;
-    if (needsLayout) formatTable_(body, table);
+    const detailCount = details_(table.getRow(0), true).getRow(0).getNumCells();
+    if (entry.details.length !== detailCount) {
+      doc.saveAndClose();
+      return reply_({ok: false, error: 'Document table expects ' + detailCount + ' detail column(s), received ' + entry.details.length + '. Match the document language settings or create a new Doc.'});
+    }
+    const rtlMap = resolveRtl_(entry.columnRtl, detailCount);
+    if (needsLayout) formatTable_(body, table, rtlMap);
     const source = source_(payload.source);
-    const normalized = normalize_(payload.expression);
+    const normalized = normalize_(entry.expression, entry.locale);
     for (let index = 1; index < table.getNumRows(); index++) {
-      if (normalize_(table.getCell(index, 0).getText()) !== normalized) continue;
-      const sourceCell = details_(table.getRow(index), false).getCell(1, 0);
+      if (normalize_(table.getCell(index, 0).getText(), entry.locale) !== normalized) continue;
+      const sourceCell = details_(table.getRow(index), false, detailCount).getCell(1, 0);
       const oldKey = sourceKey_(sourceCell);
       if (oldKey && oldKey !== source.key && source.has_data) continue;
       if (source.has_data) writeSource_(sourceCell, source);
       if (capture) rememberCapture_(doc, table.getCell(index, 0), capture);
       doc.saveAndClose();
-      finishFooters_();
+      finishFooters_(entry.headers[0]);
       if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
       return reply_({ok: true, duplicate: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
     }
     const row = table.appendTableRow();
-    row.appendTableCell(payload.expression.trim());
-    createDetails_(row.appendTableCell(''), keys.slice(1).map(k => payload[k].trim()), source);
-    formatGroup_(row, table.getNumRows() - 1, usableWidth_(body));
+    row.appendTableCell(entry.expression);
+    createDetails_(row.appendTableCell(''), entry.details, source);
+    formatGroup_(row, table.getNumRows() - 1, usableWidth_(body), rtlMap);
     if (capture) rememberCapture_(doc, row.getCell(0), capture);
     doc.saveAndClose();
-    finishFooters_();
+    finishFooters_(entry.headers[0]);
     if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
     return reply_({ok: true, duplicate: false, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
   } catch (error) {
@@ -100,8 +139,29 @@ function rememberCapture_(doc, cell, name) {
   }
 }
 
-function normalize_(text) {
-  return text.trim().replace(/\s+/g, ' ').toLocaleLowerCase('fr');
+function normalize_(text, locale) {
+  const cleaned = text.trim().replace(/\s+/g, ' ');
+  if (locale) {
+    try { return cleaned.toLocaleLowerCase(locale); }
+    catch (_) {}
+  }
+  return cleaned.toLowerCase();
+}
+
+function isRtlText_(text) {
+  return /[\u0590-\u08FF\uFB1D-\uFDFF\uFE70-\uFEFF]/.test(text || '');
+}
+
+function resolveRtl_(provided, detailCount) {
+  if (Array.isArray(provided) && provided.length === detailCount + 1) return provided;
+  if (COLUMN_RTL.length === detailCount + 1) return COLUMN_RTL;
+  return null;
+}
+
+function weights_(detailCount) {
+  if (detailCount === 1) return [1];
+  if (detailCount === 2) return [0.42, 0.58];
+  return [0.275, 0.275, 0.45];
 }
 
 function sourceHost_(link) {
@@ -185,7 +245,7 @@ function savedSource_(cell) {
 }
 
 function writeSource_(cell, source) {
-  // setText removes spare paragraphs introduced by merging the three empty footer cells.
+  // setText removes spare paragraphs introduced by merging empty footer cells.
   cell.setText(source.text);
   const text = cell.editAsText();
   text.setLinkUrl(null);
@@ -204,9 +264,19 @@ function writeSource_(cell, source) {
   }
 }
 
-function findTable_(body) {
-  return body.getTables().find(t => t.getNumRows() && t.getRow(0).getNumCells() >= 2 &&
-    t.getCell(0, 0).getText() === HEADERS[0]);
+function findTable_(body, preferredHeader) {
+  const tables = body.getTables();
+  const targets = [preferredHeader, HEADERS[0]].filter(Boolean);
+  for (let i = 0; i < targets.length; i++) {
+    const match = tables.find(t => t.getNumRows() && t.getRow(0).getNumCells() >= 2 &&
+      t.getCell(0, 0).getText() === targets[i]);
+    if (match) return match;
+  }
+  return tables.find(t => {
+    if (!t.getNumRows() || t.getRow(0).getNumCells() !== 2) return false;
+    const nested = nestedTable_(t.getCell(0, 1));
+    return shapeOk_(nested, true);
+  }) || null;
 }
 
 function nestedTable_(cell) {
@@ -216,26 +286,31 @@ function nestedTable_(cell) {
   return null;
 }
 
-function details_(row, header) {
+function details_(row, header, expectedCount) {
   const table = row.getNumCells() === 2 ? nestedTable_(row.getCell(1)) : null;
-  if (!shapeOk_(table, header)) {
+  if (!shapeOk_(table, header, expectedCount)) {
     throw new Error('Unexpected expression block structure; existing content was preserved.');
   }
   return table;
 }
 
 // The footer row is merged through the Docs API after DocumentApp saves; before that it holds
-// three cells (or one, after the earlier DocumentApp merge() attempt, which only deleted cells).
-function shapeOk_(table, header) {
-  return Boolean(table) && table.getNumRows() === (header ? 1 : 2) && table.getRow(0).getNumCells() === 3 &&
-    (header || table.getRow(1).getNumCells() >= 1);
+// detailCount cells (or one, after an earlier DocumentApp merge() attempt, which only deleted cells).
+function shapeOk_(table, header, expectedCount) {
+  if (!table || table.getNumRows() !== (header ? 1 : 2)) return false;
+  const cols = table.getRow(0).getNumCells();
+  if (cols < 1 || cols > 3) return false;
+  if (expectedCount && cols !== expectedCount) return false;
+  return header || table.getRow(1).getNumCells() >= 1;
 }
 
 function padFooter_(table) {
+  const cols = table.getRow(0).getNumCells();
+  if (cols <= 1) return false;
   const footer = table.getRow(1);
-  if (footer.getCell(0).getColSpan() === 3) return false;
+  if (footer.getCell(0).getColSpan() === cols) return false;
   let added = false;
-  while (footer.getNumCells() < 3) { footer.appendTableCell(''); added = true; }
+  while (footer.getNumCells() < cols) { footer.appendTableCell(''); added = true; }
   return added;
 }
 
@@ -246,8 +321,8 @@ function createDetails_(container, values, source) {
   values.forEach(value => top.appendTableCell(value));
   if (source) {
     const footer = table.appendTableRow();
-    for (let i = 0; i < 3; i++) footer.appendTableCell('');
-    // finishFooters_() merges these three cells once the document is saved.
+    for (let i = 0; i < values.length; i++) footer.appendTableCell('');
+    // finishFooters_() merges these cells once the document is saved when values.length > 1.
     writeSource_(footer.getCell(0), source);
   }
   return table;
@@ -255,19 +330,21 @@ function createDetails_(container, values, source) {
 
 function migrateTable_(table) {
   let changed = false;
+  let expectedCount = null;
   for (let index = 0; index < table.getNumRows(); index++) {
     const row = table.getRow(index);
     const header = index === 0;
     if (row.getNumCells() === 2) {
-      const table = details_(row, header);
-      if (!header && padFooter_(table)) changed = true;
+      const nested = details_(row, header, expectedCount);
+      if (header) expectedCount = nested.getRow(0).getNumCells();
+      if (!header && padFooter_(nested)) changed = true;
       continue;
     }
     // A completed staging cell can survive an interrupted removal. Verify it before resuming.
     const last = row.getCell(row.getNumCells() - 1);
     const staged = nestedTable_(last);
     if (staged) {
-      if (!shapeOk_(staged, header)) {
+      if (!shapeOk_(staged, header, 3)) {
         throw new Error('An incomplete layout conversion needs review; no existing cells were removed.');
       }
       for (let column = 1; column < Math.min(4, row.getNumCells() - 1); column++) {
@@ -301,7 +378,8 @@ function migrateTable_(table) {
     }
     // Contract only after the replacement contains verified copies of the old cells/source.
     for (let column = row.getNumCells() - 2; column >= 1; column--) row.removeCell(column);
-    details_(row, header);
+    const done = details_(row, header, 3);
+    if (header) expectedCount = done.getRow(0).getNumCells();
     changed = true;
   }
   return changed;
@@ -322,10 +400,12 @@ function formatCell_(cell, header, rtl, background, padding) {
   }
 }
 
-function formatGroup_(row, index, width) {
+function formatGroup_(row, index, width, rtlMap) {
   const header = index === 0;
   const background = header ? '#E8EEF1' : index % 2 === 0 ? '#F7F9FB' : '#FFFFFF';
-  formatCell_(row.getCell(0), header, false, background, 4);
+  const exprCell = row.getCell(0);
+  const exprRtl = rtlMap ? Boolean(rtlMap[0]) : isRtlText_(exprCell.getText());
+  formatCell_(exprCell, header, exprRtl, background, 4);
   const container = row.getCell(1);
   container.setPaddingTop(0).setPaddingBottom(0).setPaddingLeft(0).setPaddingRight(0);
   container.setVerticalAlignment(DocumentApp.VerticalAlignment.TOP).setBackgroundColor(background);
@@ -339,9 +419,14 @@ function formatGroup_(row, index, width) {
     }
   }
   const table = details_(row, header);
+  const detailCount = table.getRow(0).getNumCells();
   table.setBorderColor('#CBD5E1').setBorderWidth(0.5);
-  [0.275, 0.275, 0.45].forEach((weight, column) => table.setColumnWidth(column, (width * 0.8 - 2) * weight));
-  for (let column = 0; column < 3; column++) formatCell_(table.getCell(0, column), header, column === 0, background, 4);
+  weights_(detailCount).forEach((weight, column) => table.setColumnWidth(column, (width * 0.8 - 2) * weight));
+  for (let column = 0; column < detailCount; column++) {
+    const cell = table.getCell(0, column);
+    const rtl = rtlMap ? Boolean(rtlMap[column + 1]) : isRtlText_(cell.getText());
+    formatCell_(cell, header, rtl, background, 4);
+  }
   if (!header) writeSource_(table.getCell(1, 0), savedSource_(table.getCell(1, 0)));
 }
 
@@ -349,12 +434,14 @@ function usableWidth_(body) {
   return (body.getPageWidth() || 612) - (body.getMarginLeft() ?? 36) - (body.getMarginRight() ?? 36) - 2;
 }
 
-function formatTable_(body, table) {
+function formatTable_(body, table, rtlMap) {
   body.setMarginTop(36).setMarginBottom(36).setMarginLeft(36).setMarginRight(36);
   const width = usableWidth_(body);
   table.setBorderColor('#CBD5E1').setBorderWidth(0.5);
   table.setColumnWidth(0, width * 0.2).setColumnWidth(1, width * 0.8);
-  for (let index = 0; index < table.getNumRows(); index++) formatGroup_(table.getRow(index), index, width);
+  const detailCount = details_(table.getRow(0), true).getRow(0).getNumCells();
+  const resolved = resolveRtl_(rtlMap, detailCount);
+  for (let index = 0; index < table.getNumRows(); index++) formatGroup_(table.getRow(index), index, width, resolved);
 }
 
 // Run once to migrate existing expressions, remove the separate URL column, and repair line spacing.
@@ -381,12 +468,28 @@ function cellText_(cell) {
     .map(part => part.textRun ? part.textRun.content : '').join('') : '').join('').trim();
 }
 
+function findDocsTable_(content, preferredHeader) {
+  const targets = [preferredHeader, HEADERS[0]].filter(Boolean);
+  for (let i = 0; i < targets.length; i++) {
+    const match = content.find(element => element.table && element.table.tableRows.length &&
+      cellText_(element.table.tableRows[0].tableCells[0]) === targets[i]);
+    if (match) return match;
+  }
+  return content.find(element => {
+    if (!element.table || !element.table.tableRows.length) return false;
+    const first = element.table.tableRows[0];
+    if (first.tableCells.length !== 2) return false;
+    const nested = (first.tableCells[1].content || []).find(item => item.table);
+    return Boolean(nested && nested.table.tableRows.length === 1 &&
+      nested.table.tableRows[0].tableCells.length >= 1 && nested.table.tableRows[0].tableCells.length <= 3);
+  }) || null;
+}
+
 // DocumentApp cannot create merged cells or style the empty paragraph Docs keeps beside a nested
 // table, so both are done with the Docs API. Styling first: it never moves indexes.
-function mergeFooters_() {
+function mergeFooters_(preferredHeader) {
   const content = Docs.Documents.get(DOCUMENT_ID).body.content;
-  const outer = content.find(element => element.table && element.table.tableRows.length &&
-    cellText_(element.table.tableRows[0].tableCells[0]) === HEADERS[0]);
+  const outer = findDocsTable_(content, preferredHeader);
   if (!outer) return [];
   const spacers = [], requests = [], rows = [];
   outer.table.tableRows.forEach((row, index) => {
@@ -404,12 +507,14 @@ function mergeFooters_() {
     if (index === 0) return;
     const nested = (row.tableCells[1].content || []).find(element => element.table);
     if (!nested || nested.table.tableRows.length !== 2) return;
+    const cols = nested.table.tableRows[0].tableCells.length;
+    if (cols <= 1) return;
     const footer = nested.table.tableRows[1].tableCells;
     const style = footer[0].tableCellStyle || {};
-    if (footer.length !== 3 || style.columnSpan === 3) return;
-    requests.push({mergeTableCells: {tableRange: {rowSpan: 1, columnSpan: 3, tableCellLocation: {
+    if (footer.length !== cols || style.columnSpan === cols) return;
+    requests.push({mergeTableCells: {tableRange: {rowSpan: 1, columnSpan: cols, tableCellLocation: {
       tableStartLocation: {index: nested.startIndex}, rowIndex: 1, columnIndex: 0}}}});
-    rows.push(index);
+    rows.push({index: index, cols: cols});
   });
   // Later tables first, so earlier start indexes remain valid.
   requests.reverse();
@@ -417,14 +522,14 @@ function mergeFooters_() {
   return rows;
 }
 
-function finishFooters_() {
-  const merged = mergeFooters_();
+function finishFooters_(preferredHeader) {
+  const merged = mergeFooters_(preferredHeader);
   if (!merged.length) return;
   const doc = DocumentApp.openById(DOCUMENT_ID);
-  const table = findTable_(doc.getBody());
-  merged.forEach(index => {
-    const cell = details_(table.getRow(index), false).getCell(1, 0);
-    if (cell.getColSpan() !== 3) throw new Error('Source footer merge was not applied; existing content was preserved.');
+  const table = findTable_(doc.getBody(), preferredHeader);
+  merged.forEach(item => {
+    const cell = details_(table.getRow(item.index), false, item.cols).getCell(1, 0);
+    if (cell.getColSpan() !== item.cols) throw new Error('Source footer merge was not applied; existing content was preserved.');
     writeSource_(cell, savedSource_(cell));
   });
   doc.saveAndClose();

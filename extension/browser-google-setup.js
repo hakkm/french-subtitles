@@ -1,5 +1,6 @@
 import {googleWebClientId} from './browser-google-config.js';
 import {jsonRequest, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
+import {languageSpec} from './languages.js';
 
 const docs = 'https://docs.googleapis.com/v1/documents';
 const scripts = 'https://script.googleapis.com/v1/projects';
@@ -26,10 +27,11 @@ export async function googleSetupState(deployment) {
     script: idPattern.test(script || '') ? `https://script.google.com/home/projects/${script}/edit` : ''};
 }
 
-export async function provisionGoogle(connect, accessToken) {
+export async function provisionGoogle(connect, accessToken, languages) {
   if (!googleSetupConfigured) throw new Error('This build has no Google OAuth client.');
   if (!googleWebClientId && await usesBrave()) throw new Error(braveMessage);
   if (provisioning) throw new Error('Google setup is already running.');
+  const spec = languageSpec(languages);
   provisioning = true;
   try {
     const local = chrome.storage.local;
@@ -42,14 +44,14 @@ export async function provisionGoogle(connect, accessToken) {
         url.startsWith(scripts) ? 'Apps Script setup failed. Check Apps Script API access and try again.'
           : 'Google Docs setup failed. Check the Docs API and try again.');
       if (!draft.documentId) {
-        const result = await request('POST', docs, {title: 'Mes expressions françaises'});
+        const result = await request('POST', docs, {title: spec.docTitle});
         if (!idPattern.test(result.documentId || '')) throw new Error('Google did not return a document ID.');
         draft.documentId = result.documentId;
         draft.key = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('');
         await save();
       }
       if (!draft.scriptId) {
-        const result = await request('POST', scripts, {title: 'French Scene Capture', parentId: draft.documentId});
+        const result = await request('POST', scripts, {title: 'Scene Capture', parentId: draft.documentId});
         if (!idPattern.test(result.scriptId || '')) throw new Error('Google did not return a script ID.');
         draft.scriptId = result.scriptId;
         await save();
@@ -61,7 +63,10 @@ export async function provisionGoogle(connect, accessToken) {
         const source = (await template.text())
           .replace("'YOUR_DOCUMENT_ID'", JSON.stringify(draft.documentId))
           .replace("const PROVISIONED_WRITE_TOKEN = '';",
-            `const PROVISIONED_WRITE_TOKEN = ${JSON.stringify(draft.key)};`);
+            `const PROVISIONED_WRITE_TOKEN = ${JSON.stringify(draft.key)};`)
+          .replace(/const HEADERS = \[[^\n]*\];/, `const HEADERS = ${JSON.stringify(spec.headers)};`)
+          .replace(/const COLUMN_RTL = \[[^\n]*\];/, `const COLUMN_RTL = ${JSON.stringify(spec.columnRtl)};`)
+          .replace(/const SOURCE_LOCALE = '[^']*';/, `const SOURCE_LOCALE = ${JSON.stringify(spec.sourceLocale)};`);
         const manifest = {timeZone: 'Etc/UTC', runtimeVersion: 'V8',
           dependencies: {enabledAdvancedServices: [{userSymbol: 'Docs', serviceId: 'docs', version: 'v1'}]},
           oauthScopes: ['https://www.googleapis.com/auth/documents'],
@@ -70,7 +75,7 @@ export async function provisionGoogle(connect, accessToken) {
           {name: 'appsscript', type: 'JSON', source: JSON.stringify(manifest)},
           {name: 'Code', type: 'SERVER_JS', source}
         ]});
-        const version = await request('POST', url + '/versions', {description: 'French Scene Capture'});
+        const version = await request('POST', url + '/versions', {description: 'Scene Capture'});
         if (!Number.isInteger(version.versionNumber) || version.versionNumber < 1) {
           throw new Error('Google did not return a script version.');
         }
@@ -78,7 +83,7 @@ export async function provisionGoogle(connect, accessToken) {
         await save();
       }
       const deployment = await request('POST', url + '/deployments', {versionNumber: draft.version,
-        manifestFileName: 'appsscript', description: 'French Scene Capture'});
+        manifestFileName: 'appsscript', description: 'Scene Capture'});
       const endpoint = deployment.entryPoints?.find(point => point.entryPointType === 'WEB_APP')?.webApp?.url;
       validateDeployment(endpoint, draft.key);
       draft.endpoint = endpoint;
@@ -86,9 +91,9 @@ export async function provisionGoogle(connect, accessToken) {
     }
     validateDeployment(draft.endpoint, draft.key);
     try {
-      const status = await receiverStatus(draft.endpoint);
+      const status = await receiverStatus(draft.endpoint, spec.minLayoutVersion);
       if (status.connection_check !== true) throw new Error('Connection verification unavailable.');
-      await receiverPost(draft.endpoint, {token: draft.key, check_connection: true});
+      await receiverPost(draft.endpoint, {token: draft.key, check_connection: true}, spec.minLayoutVersion);
     } catch {
       throw new Error('Open the Apps Script editor, run setup() and approve access, then resume Google setup.');
     }

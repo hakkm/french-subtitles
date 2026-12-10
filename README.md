@@ -1,13 +1,13 @@
-# French scene-text capture
+# Scene-text capture
 
-Capture French subtitles or readable scene text from Chrome or Brave on Linux, Windows, and macOS. Save the original expression, Arabic and English translations, a French explanation, and the video timestamp to your own Google Doc. The existing KDE shortcut also supports capturing the current monitor.
+Capture subtitles or readable scene text in any language from Chrome, Edge, or Brave on Linux, Windows, and macOS. Configure source language (`X`), 1 or 2 target translations (`Y`, optional `Z`), and an optional explanation language, and save each entry with its video timestamp to your own Google Doc. The default preset (`French → Arabic + English + French explanation`) remains fully compatible with existing setups and the KDE shortcut.
 
 See [project status](PROJECT_STATUS.md) for release scope and verified platforms.
 
 ## Browser-only setup with Gemini
 
 1. Extract the Browser Edition ZIP to a folder. On Windows, use **Extract All**. On the browser's extensions page, enable **Developer mode** and use **Load unpacked** to select the folder that directly contains `manifest.json`.
-2. Open **French Scene Capture · Browser Edition** options and connect your Gemini API key.
+2. Open the extension options, choose your **Languages** (e.g. `English → Arabic + English explanation`, or keep the default French preset), and connect your Gemini API key.
 3. Connect an existing Apps Script deployment with its `/exec` URL and write token. With a build configured with a Google Web OAuth client, use **Sign in with Google** to create a new Doc and deployment in Chrome or Brave. See the [browser OAuth setup guide](extension/README.md#configure-browser-oauth).
 4. On a video tab, click the Browser Edition toolbar button. The options page shows queued work and provides a retry button. Settings and queued captures are stored in the browser profile. Leave the extension installed until queued entries are saved.
 

@@ -1,10 +1,11 @@
 import {ocrText, readScene, selectScene, tabCrop} from './scene-capture.js';
 import {browserOnly, captureRequest} from './capture-client.js';
 import {enqueueBrowser} from './browser-client.js';
+import {languageSpec} from './languages.js';
 
 let offscreen;
 
-async function processImage(image, crop) {
+async function processImage(image, crop, lang) {
   if (!offscreen) {
     offscreen = (async () => {
       try {
@@ -21,13 +22,15 @@ async function processImage(image, crop) {
     });
   }
   await offscreen;
-  return chrome.runtime.sendMessage({target: 'ocr', image, crop});
+  return chrome.runtime.sendMessage({target: 'ocr', image, crop, lang});
 }
 
 export async function capture(tab) {
   if (!tab?.id || !/^https?:/.test(tab.url || '')) throw new Error('Open a web video first.');
+  const {sceneLanguages} = await chrome.storage.local.get('sceneLanguages');
+  const spec = languageSpec(sceneLanguages);
   const results = await chrome.scripting.executeScript({
-    target: {tabId: tab.id, allFrames: true}, func: readScene
+    target: {tabId: tab.id, allFrames: true}, func: readScene, args: [spec.trackLang]
   });
   const frame = selectScene(results);
   if (!frame) throw new Error('No visible video found.');
@@ -46,9 +49,9 @@ export async function capture(tab) {
       const [after] = await chrome.tabs.query({active: true, windowId: tab.windowId});
       if (after?.id !== tab.id || after.url !== tab.url) throw new Error('The video tab changed during capture.');
     }
-    const result = await processImage(image, crop);
+    const result = await processImage(image, crop, spec.ocrLang);
     if (!result?.image) throw new Error(result?.error || 'The browser returned no readable video frame.');
-    text = ocrText(result.ocr);
+    text = spec.ocrLang ? ocrText(result.ocr) : '';
     image = result.image;
   }
   const request = {

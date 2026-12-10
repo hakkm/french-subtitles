@@ -53,6 +53,25 @@ On 2026-12-10, installed the supplied Windows 11 IoT Enterprise LTSC ISO in a lo
 
 The user subsequently confirmed the Browser Edition works in both Edge and Chrome. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current release status.
 
+## Multi-language generalization — 2026-12-10
+
+Generalized the extension, desktop companion, and Google Docs receiver from French-only (`French → Arabic + English + French explanation`) to configurable `X → Y (+ optional Z, + optional Explanation)` languages:
+
+- **Shared language config**: Added `extension/languages.js` and `languages.py` with built-in presets (French, English, Arabic, Spanish, German, Italian, Portuguese, Japanese, Korean, Chinese, Russian, Turkish, Dutch, Hebrew, Persian, Urdu), `Auto-detect` source, `Same as source language` explanation, and custom language names. Default remains `French → Arabic + English + French explanation` for full backward compatibility.
+- **Flexible Google Docs receiver (`layout_version: 7`)**: Updated `GoogleDocs.gs` to accept 1 to 3 detail columns (`details`, `headers`, `column_rtl`, `source_locale`) as well as legacy 4-field French payloads (`expression`, `arabic`, `english`, `explanation`). Single-column layouts skip horizontal footer merge; 2- and 3-column layouts merge across their detail column count via the Docs API; RTL is applied per column; mismatched column counts are rejected without mutating the document. Default French setups still accept layout 6+ receivers; custom language configs require layout 7+.
+- **OCR and video platform capture**: Bundled English Tesseract data (`@tesseract.js-data/eng`) alongside French (`@tesseract.js-data/fra`). `extension/ocr.js` runs local OCR for French (`fra`) and English (`eng`) and skips local OCR for other languages or `Auto-detect` so the cropped frame goes directly to AI vision. `extension/scene-capture.js` selects `<track>` cues matching the configured source language and adds DOM caption selectors for YouTube, Netflix, Prime Video, Video.js, JW Player, Shaka, Plyr, and Vimeo.
+- **Options UI and provisioning**: Added a **Languages** section in `extension/options.html` / `extension/setup-options.js` with live column/OCR preview, synced across Browser Edition and Desktop Companion (`set_languages`). Google Doc provisioning (`browser-google-setup.js` and `google_setup.py`) sets the Doc title, `HEADERS`, `COLUMN_RTL`, and `SOURCE_LOCALE` from the selected languages.
+
+**Verified on Ubuntu (2026-12-10)**:
+- 38 Python unit tests (`tests/test_languages.py`, `tests/test_capture_queue.py`, `tests/test_desktop_beta.py`, `tests/test_source_pipeline.py`) passed.
+- Node Apps Script receiver suite (`tests/test_receiver_upgrade.js`) passed, including legacy 4/5-column French migrations, 1-column (`Spanish → English`) and 2-column (`English → Arabic + English explanation`) layouts, per-column RTL, footer spans, and mismatch guards.
+- Chromium and Brave Playwright suites (`tests/test_browser_capture.mjs`, `tests/test_browser_only.mjs`, `tests/test_browser_google_setup.mjs` chrome/web/brave, and new `tests/test_multilang_platforms.mjs`) passed across YouTube, Netflix, Prime Video, multi-track HTML5 players, bundled English OCR, and non-bundled Spanish vision fallback.
+- Rebuilt the flat Google-enabled Browser Edition ZIP (`dist/french-scene-capture-browser-google.zip`, 15 MB with French + English OCR) and copied it to the running Windows 11 VM shared folder (`/shared/french-scene-capture-browser-google.zip`).
+
+**Pending verification**:
+- Live Windows 11 Edge/Chrome capture and Google Docs save with a non-French language configuration (e.g., `English → Arabic + English explanation`) using the updated ZIP in the VM share.
+- GitHub Actions CI matrix run across `ubuntu-22.04`, `macos-latest`, and `windows-latest` after pushing these changes.
+
 ## Historical implementation notes
 
 The entries below describe earlier versions and the original deployment. Dates, test results, and deployment observations apply to the snapshots described there.

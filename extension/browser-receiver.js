@@ -1,5 +1,5 @@
 const receiverMessage = 'The Google Docs receiver is unavailable. Check the deployment URL and access settings.';
-const layoutMessage = 'Google Docs needs a compatible receiver (layout 6 or newer). Captures stay in the queue.';
+const layoutMessage = minLayout => `Google Docs needs a compatible receiver (layout ${minLayout} or newer). Captures stay in the queue.`;
 
 export async function jsonRequest(url, options, message) {
   let response;
@@ -28,26 +28,26 @@ export class RequestError extends Error {
   }
 }
 
-function current(result) {
+function current(result, minLayout = 6) {
   return result?.ok === true && result.schema_version === 2 &&
-    Number.isInteger(result.layout_version) && result.layout_version >= 6;
+    Number.isInteger(result.layout_version) && result.layout_version >= minLayout;
 }
 
-export async function receiverStatus(endpoint) {
+export async function receiverStatus(endpoint, minLayout = 6) {
   const status = await jsonRequest(endpoint, {headers: {Accept: 'application/json'}}, receiverMessage);
-  if (!current(status) || status.service !== 'french-text-capture') throw new Error(layoutMessage);
+  if (!current(status, minLayout) || status.service !== 'french-text-capture') throw new Error(layoutMessage(minLayout));
   return status;
 }
 
-export async function receiverPost(endpoint, payload) {
+export async function receiverPost(endpoint, payload, minLayout = 6) {
   const result = await jsonRequest(endpoint, {method: 'POST',
     headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)}, receiverMessage);
   if (result?.retryable === true || result?.error === 'Busy; retry later') {
     throw new RequestError('Google Docs is busy. The capture will be retried.', true);
   }
   if (result?.error === 'Unauthorized') throw new Error('The receiver rejected the write token.');
-  if (result?.ok !== true) throw new Error('The receiver rejected the request. Check the deployment and Docs authorization.');
-  if (!current(result)) throw new Error(layoutMessage);
+  if (result?.ok !== true) throw new Error(result?.error || 'The receiver rejected the request. Check the deployment and Docs authorization.');
+  if (!current(result, minLayout)) throw new Error(layoutMessage(minLayout));
 }
 
 export function validateDeployment(endpoint, key) {

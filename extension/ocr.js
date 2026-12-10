@@ -1,21 +1,24 @@
-let worker;
+const bundledLanguages = new Set(['fra', 'eng']);
+const workers = new Map();
 
-async function recognize(canvas) {
-  if (!worker) {
-    worker = (async () => {
+async function recognize(canvas, lang) {
+  if (!bundledLanguages.has(lang)) return null;
+  if (!workers.has(lang)) {
+    const promise = (async () => {
       await import('./vendor/tesseract.min.js');
-      return globalThis.Tesseract.createWorker('fra', 1, {
+      return globalThis.Tesseract.createWorker(lang, 1, {
         workerPath: chrome.runtime.getURL('vendor/worker.min.js'),
         corePath: chrome.runtime.getURL('vendor/core'),
         langPath: chrome.runtime.getURL('vendor/lang'),
         workerBlobURL: false
       });
     })().catch(error => {
-      worker = undefined;
+      workers.delete(lang);
       throw error;
     });
+    workers.set(lang, promise);
   }
-  const engine = await worker;
+  const engine = await workers.get(lang);
   const top = Math.floor(canvas.height * 0.63);
   const bottom = await engine.recognize(canvas, {rectangle: {
     top, left: 0, width: canvas.width, height: canvas.height - top
@@ -35,7 +38,7 @@ async function recognize(canvas) {
     confidence: Math.min(...lines.map(line => line.confidence))};
 }
 
-async function process({image, crop}) {
+async function process({image, crop, lang}) {
   const bitmap = await createImageBitmap(await (await fetch(image)).blob());
   const scaleX = crop ? bitmap.width / crop.viewportWidth : 1;
   const scaleY = crop ? bitmap.height / crop.viewportHeight : 1;
@@ -54,12 +57,14 @@ async function process({image, crop}) {
     return {error: 'The browser returned a blank video frame.'};
   }
   const cropped = canvas.toDataURL('image/jpeg', 0.82);
-  let ocr;
-  try {
-    const {text, confidence} = await recognize(canvas);
-    ocr = {text, confidence};
-  } catch {
-    // The capture can still be processed by the chosen vision provider.
+  let ocr = null;
+  if (lang && bundledLanguages.has(lang)) {
+    try {
+      const result = await recognize(canvas, lang);
+      if (result) ocr = result;
+    } catch {
+      // The capture can still be processed by the chosen vision provider.
+    }
   }
   return {image: cropped, ocr};
 }

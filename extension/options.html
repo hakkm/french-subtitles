@@ -3,15 +3,47 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>French Scene Capture settings</title>
+  <title>Scene Capture settings</title>
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
   <header class="page-header">
-    <h1>French Scene Capture</h1>
+    <h1>Scene Capture</h1>
     <p id="companion" class="connection" role="status">Checking the desktop companion…</p>
   </header>
   <main>
+    <section class="setting" aria-labelledby="languages-title">
+      <h2 id="languages-title">Languages</h2>
+      <form id="languages-form">
+        <div class="lang-grid">
+          <div>
+            <label for="lang-source">Source language (X)</label>
+            <select id="lang-source"></select>
+            <input id="lang-source-custom" class="custom-lang" type="text" placeholder="e.g. Swedish" maxlength="40" hidden>
+          </div>
+          <div>
+            <label for="lang-target1">Primary translation (Y)</label>
+            <select id="lang-target1"></select>
+            <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="e.g. Arabic" maxlength="40" hidden>
+          </div>
+          <div>
+            <label for="lang-target2">Second translation (Z, optional)</label>
+            <select id="lang-target2"></select>
+            <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
+          </div>
+          <div>
+            <label for="lang-explanation">Explanation (optional)</label>
+            <select id="lang-explanation"></select>
+            <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
+          </div>
+        </div>
+        <p id="lang-preview" class="hint"></p>
+        <div class="actions">
+          <button id="save-languages" type="submit">Save languages</button>
+        </div>
+        <output id="languages-result"></output>
+      </form>
+    </section>
     <section class="setting" aria-labelledby="provider-title">
       <h2 id="provider-title">AI provider</h2>
       <form id="provider-form">

@@ -100,6 +100,10 @@ input, select {
 }
 
 select { max-width: 18rem; }
+.lang-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem 1.25rem; }
+.lang-grid label { margin-top: 0; }
+.lang-grid select, .lang-grid input { max-width: none; }
+.custom-lang { margin-top: .35rem; }
 
 button {
   margin-top: .85rem;
@@ -144,6 +148,7 @@ output { display: block; margin-top: .5rem; overflow-wrap: anywhere; }
 
 @media (max-width: 37rem) {
   .setting { grid-template-columns: minmax(0, 1fr); padding: 1.15rem 0; }
+  .lang-grid { grid-template-columns: minmax(0, 1fr); }
 }
 
 @media (max-width: 26rem) {

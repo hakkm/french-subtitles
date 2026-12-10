@@ -16,7 +16,9 @@ for (const name of await readdir(core)) {
     await cp(path.join(core, name), path.join(vendor, 'core', name));
   }
 }
-await cp(path.join(modules, '@tesseract.js-data/fra/4.0.0_best_int/fra.traineddata.gz'),
-  path.join(vendor, 'lang/fra.traineddata.gz'));
+for (const [pkg, file] of [['fra', 'fra.traineddata.gz'], ['eng', 'eng.traineddata.gz']]) {
+  await cp(path.join(modules, `@tesseract.js-data/${pkg}/4.0.0_best_int`, file),
+    path.join(vendor, 'lang', file));
+}
 await cp(path.join(modules, 'tesseract.js/LICENSE.md'), path.join(vendor, 'Tesseract-LICENSE.md'));
 await cp(path.join(core, 'LICENSE'), path.join(vendor, 'Tesseract-core-LICENSE'));

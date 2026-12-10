@@ -6,6 +6,7 @@
     "build:browser": "node tools/build-browser-only.mjs"
   },
   "dependencies": {
+    "@tesseract.js-data/eng": "1.0.0",
     "@tesseract.js-data/fra": "1.0.0",
     "tesseract.js": "6.0.1"
   },

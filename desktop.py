@@ -9,6 +9,7 @@ from types import SimpleNamespace
 
 import capture
 import google_setup
+import languages
 import native_install
 
 
@@ -87,6 +88,7 @@ def status():
     return {'provider': config.get('provider', 'codex'), 'geminiConnected': bool(config.get('gemini_key')),
             'googleConnected': bool(config.get('web_app_url')), 'googleSetupAvailable': google_setup_available,
             'googleSetupError': google_setup_error,
+            'languages': languages.normalize_languages(config.get('languages')),
             'document': f'https://docs.google.com/document/d/{doc}/edit' if re.fullmatch(r'[\w-]+', doc) else '',
             'script': f'https://script.google.com/home/projects/{script}/edit' if re.fullmatch(r'[\w-]+', script) else '',
             'queue': counts, 'latest': latest, 'upload': upload}
@@ -99,6 +101,10 @@ def command(request):
         if state['queue']['pending'] or state['queue']['queued'] or state['queue']['processing']:
             capture.kick()
         return state
+    if operation == 'set_languages':
+        next_languages = languages.normalize_languages(request.get('languages'))
+        save_settings({'languages': next_languages})
+        return {'languages': next_languages}
     if operation == 'capture':
         browser_input = request.get('input')
         if not isinstance(browser_input, dict):
@@ -116,12 +122,14 @@ def command(request):
             save_settings({'provider': 'codex'})
             return {}
         if provider == 'gemini':
-            key = request.get('key') or capture.saved_settings().get('gemini_key')
+            saved = capture.saved_settings()
+            key = request.get('key') or saved.get('gemini_key')
             if not isinstance(key, str) or not re.fullmatch(r'[!-~]+', key):
                 raise ValueError('Paste the Gemini API key from Google AI Studio as a single line without spaces.')
             # Test the key without sending a user capture.
-            row = capture.gemini_translate({'gemini_key': key}, capture.TEXT_PROMPT + '"Bonjour."', None)
-            if row.get('found') is not True or any(not row.get(field) for field in capture.FIELDS):
+            tspec = languages.build_translation_spec(saved.get('languages'))
+            row = capture.gemini_translate({'gemini_key': key}, tspec['text_prompt'](tspec['spec']['sample_text']), None, schema=tspec['schema'])
+            if row.get('found') is not True or any(not row.get(field) for field in tspec['fields']):
                 raise RuntimeError('Gemini did not return the expected translation fields.')
             save_settings({'provider': 'gemini', 'gemini_key': key})
             return {}
@@ -134,7 +142,8 @@ def command(request):
         endpoint, key = request.get('endpoint', ''), request.get('key', '')
         google_setup.validate_endpoint(endpoint, key)
         config = {'web_app_url': endpoint, 'write_token': key}
-        tested = google_setup.receiver_check(config)
+        spec = languages.language_spec(capture.saved_settings().get('languages'))
+        tested = google_setup.receiver_check(config, min_layout=spec['min_layout_version'])
         save_settings({**config, 'document_id': ''})
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'checked': tested}

@@ -12,6 +12,7 @@ import urllib.request
 import webbrowser
 
 import capture
+import languages
 
 SCOPES = (
     'https://www.googleapis.com/auth/drive.file',
@@ -104,8 +105,9 @@ def google_request(token, method, url, payload=None):
         raise RuntimeError(f'Google rejected the setup request (HTTP {exc.code}).') from exc
 
 
-def receiver_check(config):
-    status = capture.require_current_receiver(config)
+def receiver_check(config, min_layout=None):
+    required_layout = capture.MIN_LAYOUT_VERSION if min_layout is None else min_layout
+    status = capture.require_current_receiver(config, min_layout=required_layout)
     if status.get('connection_check') is not True:
         return False
     request = urllib.request.Request(config['web_app_url'],
@@ -115,7 +117,7 @@ def receiver_check(config):
         checked = json.load(result)
     if not (checked.get('ok') is True and checked.get('schema_version') == 2
             and type(checked.get('layout_version')) is int
-            and checked['layout_version'] >= capture.MIN_LAYOUT_VERSION):
+            and checked['layout_version'] >= required_layout):
         raise RuntimeError('Google could not verify the Doc. Open the Apps Script editor and run setup() to authorize it.')
     return True
 
@@ -124,6 +126,7 @@ def provision():
     client = oauth_client()
     if not client:
         raise RuntimeError('This build has no Google OAuth client configured.')
+    spec = languages.language_spec(capture.saved_settings().get('languages'))
     with capture.locked('.google-setup.lock', blocking=False):
         draft_path = capture.ROOT / 'google-setup.json'
         draft = json.loads(draft_path.read_text(encoding='utf-8')) if draft_path.exists() else {}
@@ -134,12 +137,12 @@ def provision():
                 capture.atomic_write(draft_path, json.dumps(draft))
 
             if 'document_id' not in draft:
-                document = google_request(token, 'POST', DOCS, {'title': 'Mes expressions françaises'})
+                document = google_request(token, 'POST', DOCS, {'title': spec['doc_title']})
                 draft.update(document_id=document['documentId'], write_token=secrets.token_urlsafe(48))
                 save()
             if 'script_id' not in draft:
                 project = google_request(token, 'POST', SCRIPT,
-                    {'title': 'French Scene Capture', 'parentId': draft['document_id']})
+                    {'title': 'Scene Capture', 'parentId': draft['document_id']})
                 draft['script_id'] = project['scriptId']
                 save()
 
@@ -151,6 +154,12 @@ def provision():
                 source = source.replace("'YOUR_DOCUMENT_ID'", json.dumps(draft['document_id']), 1)
                 source = source.replace("const PROVISIONED_WRITE_TOKEN = '';",
                     f"const PROVISIONED_WRITE_TOKEN = {json.dumps(draft['write_token'])};", 1)
+                source = re.sub(r'const HEADERS = \[[^\n]*\];',
+                    f"const HEADERS = {json.dumps(spec['headers'], ensure_ascii=False)};", source, count=1)
+                source = re.sub(r'const COLUMN_RTL = \[[^\n]*\];',
+                    f"const COLUMN_RTL = {json.dumps(spec['column_rtl'])};", source, count=1)
+                source = re.sub(r"const SOURCE_LOCALE = '[^']*';",
+                    f"const SOURCE_LOCALE = {json.dumps(spec['source_locale'])};", source, count=1)
                 manifest = {'timeZone': 'Etc/UTC', 'runtimeVersion': 'V8',
                     'dependencies': {'enabledAdvancedServices': [
                         {'userSymbol': 'Docs', 'serviceId': 'docs', 'version': 'v1'}]},
@@ -179,7 +188,7 @@ def provision():
         except ValueError as exc:
             raise RuntimeError('Google returned an unexpected deployment URL.') from exc
         try:
-            if not receiver_check(settings):
+            if not receiver_check(settings, min_layout=spec['min_layout_version']):
                 raise RuntimeError('The receiver did not support the connection test.')
         except (RuntimeError, OSError, ValueError) as exc:
             raise RuntimeError('Authorize the new script in the setup links, then resume Google setup.') from exc

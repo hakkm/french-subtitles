@@ -47,6 +47,7 @@ jobs:
       - run: node tests/test_browser_capture.mjs
       - run: npm run build:browser
       - run: node tests/test_browser_only.mjs
+      - run: node tests/test_multilang_platforms.mjs
       - run: npm run build:browser
         env:
           SCENE_BROWSER_GOOGLE_CLIENT_ID: 1234-test.apps.googleusercontent.com

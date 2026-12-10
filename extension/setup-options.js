@@ -1,8 +1,11 @@
 import {browserOnly, captureRequest} from './capture-client.js';
 import {authorizeBrowserGoogle} from './browser-google-auth.js';
+import {LANGUAGE_CATALOG, languageSpec, normalizeLanguages} from './languages.js';
 
 const get = id => document.getElementById(id);
 const provider = get('provider');
+const langIds = ['source', 'target1', 'target2', 'explanation'];
+const knownCodes = new Set(LANGUAGE_CATALOG.map(item => item.code));
 let initialized = false;
 let activeProvider;
 let savedGeminiKey = false;
@@ -19,6 +22,77 @@ function link(id, url) {
   const anchor = get(id);
   anchor.hidden = !url;
   if (url) anchor.href = url;
+}
+
+function populateLanguageSelects() {
+  const extras = {
+    source: [{value: 'auto', label: 'Auto-detect'}],
+    target1: [],
+    target2: [{value: '', label: 'None'}],
+    explanation: [{value: '', label: 'None'}, {value: 'source', label: 'Same as source language'}]
+  };
+  for (const field of langIds) {
+    const select = get(`lang-${field}`);
+    select.innerHTML = '';
+    for (const item of extras[field]) {
+      const option = document.createElement('option');
+      option.value = item.value;
+      option.textContent = item.label;
+      select.append(option);
+    }
+    for (const item of LANGUAGE_CATALOG) {
+      const option = document.createElement('option');
+      option.value = item.code;
+      option.textContent = item.label;
+      select.append(option);
+    }
+    const custom = document.createElement('option');
+    custom.value = '__custom__';
+    custom.textContent = 'Custom…';
+    select.append(custom);
+  }
+}
+
+function setLanguageField(field, value) {
+  const select = get(`lang-${field}`);
+  const custom = get(`lang-${field}-custom`);
+  const special = field === 'source' ? ['auto'] : field === 'target2' ? [''] : field === 'explanation' ? ['', 'source'] : [];
+  if (special.includes(value) || knownCodes.has(value)) {
+    select.value = value;
+    custom.value = '';
+    custom.hidden = true;
+    custom.required = false;
+  } else {
+    select.value = '__custom__';
+    custom.value = value;
+    custom.hidden = false;
+    custom.required = field === 'source' || field === 'target1';
+  }
+}
+
+function readLanguageForm() {
+  const values = {};
+  for (const field of langIds) {
+    const select = get(`lang-${field}`);
+    const custom = get(`lang-${field}-custom`);
+    values[field] = select.value === '__custom__' ? custom.value.trim() : select.value;
+  }
+  return normalizeLanguages(values);
+}
+
+function updateLanguagePreview() {
+  for (const field of langIds) {
+    const select = get(`lang-${field}`);
+    const custom = get(`lang-${field}-custom`);
+    const isCustom = select.value === '__custom__';
+    custom.hidden = !isCustom;
+    custom.required = isCustom && (field === 'source' || field === 'target1');
+  }
+  const spec = languageSpec(readLanguageForm());
+  const ocrMode = spec.ocrLang === 'fra' ? 'Local OCR (French) + AI fallback'
+    : spec.ocrLang === 'eng' ? 'Local OCR (English) + AI fallback'
+    : 'AI vision directly when no captions are found';
+  get('lang-preview').textContent = `Columns: ${spec.headers.join(' | ')} · Image capture: ${ocrMode}.`;
 }
 
 function providerFields() {
@@ -55,8 +129,12 @@ async function refresh() {
     googleSetupNeedsConsent = state.googleSetupNeedsConsent === true;
     activeProvider = state.provider;
     savedGeminiKey = state.geminiConnected;
+    const languages = normalizeLanguages(state.languages);
+    await chrome.storage.local.set({sceneLanguages: languages});
     if (!initialized) {
       provider.value = state.provider;
+      for (const field of langIds) setLanguageField(field, languages[field]);
+      updateLanguagePreview();
       if (browserOnly && !state.googleSetupAvailable && !state.googleConnected) get('google-deployment').open = true;
       initialized = true;
     }
@@ -100,6 +178,27 @@ async function submit(button, result, action) {
     await refresh();
   }
 }
+
+populateLanguageSelects();
+for (const field of langIds) {
+  get(`lang-${field}`).addEventListener('change', () => {
+    feedback('languages-result', '');
+    updateLanguagePreview();
+  });
+  get(`lang-${field}-custom`).addEventListener('input', updateLanguagePreview);
+}
+get('languages-form').addEventListener('submit', event => {
+  event.preventDefault();
+  void submit(event.submitter, 'languages-result', async () => {
+    const next = readLanguageForm();
+    const reply = await call('set_languages', {languages: next});
+    const saved = normalizeLanguages(reply.languages || next);
+    await chrome.storage.local.set({sceneLanguages: saved});
+    for (const field of langIds) setLanguageField(field, saved[field]);
+    updateLanguagePreview();
+    return 'Language settings saved.';
+  });
+});
 
 provider.addEventListener('change', () => {
   replacingGeminiKey = false;
@@ -168,6 +267,6 @@ get('retry').addEventListener('click', event => {
 get('refresh').addEventListener('click', () => { void refresh(); });
 chrome.storage.onChanged.addListener(changes => {
   if ('captureStatus' in changes || (browserOnly && Object.keys(changes).some(
-    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneLatest', 'sceneUpload'].includes(key)))) void refresh();
+    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
 });
 void refresh();

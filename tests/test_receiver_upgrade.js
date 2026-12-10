@@ -106,7 +106,7 @@ function environment(values) {
           if (updateParagraphStyle) { assert.equal(updateParagraphStyle.paragraphStyle.lineSpacing, 100); return; }
           const range = mergeTableCells.tableRange;
           const location = range.tableCellLocation, row = env.docsTables.get(location.tableStartLocation.index).getRow(location.rowIndex);
-          assert.equal(row.getNumCells(), 3, 'Docs API merges need a rectangular three-cell footer');
+          assert.equal(row.getNumCells(), range.columnSpan, 'Docs API merges need a rectangular footer matching columnSpan');
           const head = row.getCell(location.columnIndex);
           for (let k = 1; k < range.columnSpan; k++) { const cell = row.getCell(location.columnIndex + k); head.children.push(...cell.children); cell.children = [new Paragraph('')]; cell.colSpan = 0; }
           head.colSpan = range.columnSpan;
@@ -167,15 +167,16 @@ oldRow.getCell(4).editAsText().setLinkUrl('https://example.com/episode');
 const original = oldRow.cells.slice(0, 4).map(cell => cell.getText());
 const health = env.ctx.doGet();
 assert.equal(health.service, 'french-text-capture');
-assert.equal(health.schema_version, 2); assert.equal(health.layout_version, 6);
+assert.equal(health.schema_version, 2); assert.equal(health.layout_version, 7);
+assert.equal(health.flexible_columns, true);
 assert.equal(env.saves, 0, 'Version checks must not save or mutate the document');
 assert.equal(oldRow.getNumCells(), 5);
-assert.deepEqual(Object.keys(health).sort(), ['connection_check', 'layout_version', 'message', 'ok', 'schema_version', 'service']);
+assert.deepEqual(Object.keys(health).sort(), ['connection_check', 'flexible_columns', 'layout_version', 'message', 'ok', 'schema_version', 'service']);
 assert.equal(env.send({...payload, token: 'invalid'}).ok, false);
 assert.equal(oldRow.getNumCells(), 5);
 assert.equal(env.send({...payload, english: ''}).ok, false);
 let result = env.send(payload);
-assert.equal(result.ok, true); assert.equal(result.layout_version, 6); assert.equal(result.schema_version, 2);
+assert.equal(result.ok, true); assert.equal(result.layout_version, 7); assert.equal(result.schema_version, 2);
 assert.deepEqual(content(oldRow), original);
 assert.equal(nested(oldRow).getCell(0, 0).editAsText().getLinkUrl(0), 'https://example.com/dictionary');
 assert.equal(footer(oldRow).getText(), 'Open video · 00:02:05 · A long filename · example.com'); verifySizes(footer(oldRow));
@@ -305,3 +306,42 @@ assert.equal(retry.send({...payload, capture_id: captureId, expression: 'Changed
 assert.equal(retry.tables[0].getNumRows(), 2);
 assert.equal(retry.named.size, 1);
 console.log('Read-only connection test and capture-ID retry verified.');
+
+// Multi-language generalized layouts: 2 detail columns (English -> Arabic + English explanation) and 1 detail column (Spanish -> English).
+const twoCol = environment(null);
+const enPayload = {
+  token: 'test-only',
+  expression: 'Break a leg!',
+  details: ['حظاً موفقاً!', 'An idiom wishing good luck before a performance.'],
+  headers: ['English expression', 'الترجمة العربية', 'Explanation in English'],
+  column_rtl: [false, true, false],
+  source_locale: 'en',
+  source: {title: 'Theatre clip', page_url: 'https://example.com/clip', playback_seconds: 42}
+};
+assert.equal(twoCol.send(enPayload).ok, true);
+assert.equal(twoCol.tables[0].getCell(0, 0).getText(), 'English expression');
+assert.equal(nested(twoCol.tables[0].getRow(0)).getRow(0).getNumCells(), 2);
+assert.equal(nested(twoCol.tables[0].getRow(1)).getCell(0, 0).children[0].ltr, false, 'Arabic detail column should be RTL');
+assert.equal(nested(twoCol.tables[0].getRow(1)).getCell(0, 1).children[0].ltr, true, 'English explanation column should be LTR');
+assert.equal(footer(twoCol.tables[0].getRow(1)).colSpan, 2, 'Two-column detail footer must span 2 columns');
+assert.equal(twoCol.merges, 1);
+assert.equal(twoCol.send({...enPayload, expression: 'break a leg!'}).duplicate, true);
+// Mismatched detail column count is rejected without mutating the document.
+assert.equal(twoCol.send({...enPayload, expression: 'Mismatch', details: ['Only one']}).ok, false);
+assert.equal(twoCol.tables[0].getNumRows(), 2);
+
+const oneCol = environment(null);
+const esPayload = {
+  token: 'test-only',
+  expression: '¡Buena suerte!',
+  details: ['Good luck!'],
+  headers: ['Spanish expression', 'English translation'],
+  column_rtl: [false, false],
+  source_locale: 'es',
+  source: {title: 'Película', page_url: 'https://example.com/es', playback_seconds: 15}
+};
+assert.equal(oneCol.send(esPayload).ok, true);
+assert.equal(nested(oneCol.tables[0].getRow(0)).getRow(0).getNumCells(), 1);
+assert.equal(oneCol.merges, 0, 'Single detail column needs no horizontal footer merge');
+assert.equal(footer(oneCol.tables[0].getRow(1)).getText(), 'Open video · 00:00:15 · Película · example.com');
+console.log('Multi-language 1-column and 2-column layouts, per-column RTL, footer spans, and mismatch guard verified.');

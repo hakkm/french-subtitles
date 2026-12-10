@@ -19,6 +19,7 @@ import urllib.parse
 import urllib.error
 from datetime import datetime
 from browser_source import capture_source, safe_page_url, timestamped_link
+import languages
 
 if os.name == 'nt':
     import msvcrt
@@ -153,7 +154,8 @@ def load_config():
     return config
 
 
-def require_current_receiver(config):
+def require_current_receiver(config, min_layout=None):
+    required_layout = MIN_LAYOUT_VERSION if min_layout is None else min_layout
     # Check before POST: inspecting an old receiver's reply after writing is too late.
     request = urllib.request.Request(config['web_app_url'],
                 headers={'Accept': 'application/json'}, method='GET')
@@ -163,8 +165,9 @@ def require_current_receiver(config):
             or status.get('service') != 'french-text-capture'
             or status.get('schema_version') != 2
             or type(status.get('layout_version')) is not int
-            or status['layout_version'] < MIN_LAYOUT_VERSION):
-        raise RuntimeError('Google Docs layout update is not deployed. Uploads paused to protect the document; '
+            or status['layout_version'] < required_layout):
+        detail = '' if required_layout == MIN_LAYOUT_VERSION else f' (layout {required_layout}+ required for custom languages)'
+        raise RuntimeError(f'Google Docs layout update is not deployed{detail}. Uploads paused to protect the document; '
                            'entries stay saved locally. See REPAIR.md.')
     return status
 
@@ -176,22 +179,50 @@ def _upload_pending(config):
              if not (ROOT / 'jobs' / p.stem).exists()]
     if not paths:
         return 0
-    started = time.monotonic()
-    require_current_receiver(config)
-    event("batch", "receiver_verification", time.monotonic() - started)
-    count = 0
-    failures = []
+    rows = []
+    min_layout = MIN_LAYOUT_VERSION
     for path in paths:
         try:
             row = json.loads(path.read_text(encoding='utf-8'))
+            row_spec = languages.language_spec(row.get('languages'))
+            min_layout = max(min_layout, row_spec['min_layout_version'])
+            rows.append((path, row, row_spec))
+        except Exception as exc:
+            rows.append((path, exc, None))
+    started = time.monotonic()
+    require_current_receiver(config, min_layout=min_layout)
+    event("batch", "receiver_verification", time.monotonic() - started)
+    count = 0
+    failures = []
+    for path, row, row_spec in rows:
+        if isinstance(row, Exception):
+            failures.append(row)
+            continue
+        try:
             source = row.get('source', {})
             if isinstance(source, dict):
                 link = timestamped_link(source.get('page_url'), source.get('playback_seconds'))
                 if link:
                     # The receiver uses page_url on general sites and link on YouTube.
                     source = {**source, 'page_url': link, 'link': link}
-            payload = {**{k: row[k] for k in FIELDS}, 'token': config['write_token'], 'capture_id': path.stem,
-                       'source': source}
+            if row_spec['is_legacy_french'] and all(k in row for k in FIELDS):
+                details = [row['arabic'], row['english'], row['explanation']]
+                payload = {**{k: row[k] for k in FIELDS}, 'details': details}
+            else:
+                details = row.get('details') if isinstance(row.get('details'), list) else [
+                    row[item['key']] for item in row_spec['details']
+                ]
+                payload = {'expression': row['expression'], 'details': details}
+                if row_spec['is_legacy_french'] and len(details) == 3:
+                    payload.update(arabic=details[0], english=details[1], explanation=details[2])
+            payload.update(
+                headers=row_spec['headers'],
+                column_rtl=row_spec['column_rtl'],
+                source_locale=row_spec['source_locale'],
+                token=config['write_token'],
+                capture_id=path.stem,
+                source=source,
+            )
             request = urllib.request.Request(config['web_app_url'],
                         data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                         headers={'Content-Type': 'application/json'}, method='POST')
@@ -203,10 +234,10 @@ def _upload_pending(config):
                     raise RetryUpload('Google Docs is temporarily busy.')
                 if result.get('error') == 'Unauthorized':
                     raise RuntimeError('Google Docs rejected the write token. Reconnect the deployment.')
-                raise RuntimeError('Google Docs rejected the capture. Check the deployed receiver.')
+                raise RuntimeError(result.get('error') or 'Google Docs rejected the capture. Check the deployed receiver.')
             if result.get('schema_version') != 2:
                 raise RuntimeError('Google receiver needs the source-column upgrade; entry kept for retry.')
-            if type(result.get('layout_version')) is not int or result['layout_version'] < MIN_LAYOUT_VERSION:
+            if type(result.get('layout_version')) is not int or result['layout_version'] < row_spec['min_layout_version']:
                 raise RuntimeError('Google receiver did not confirm the requested layout; entry kept for retry.')
             path.unlink()
             sync_directory(pending)
@@ -315,6 +346,7 @@ def enqueue(args, browser_input=None, source=None):
             with (staging / 'screen.png').open('r+b') as stream:
                 os.fsync(stream.fileno())
         metadata = dict(id=job_id, captured_at=captured_at, source=source_metadata,
+                        languages=languages.normalize_languages(saved_settings().get('languages')),
                         crop_top=args.crop_top, enqueued=time.monotonic(), started=started,
                         state='queued', acquisition=time.monotonic() - started)
         atomic_write(staging / 'job.json', json.dumps(metadata))
@@ -367,15 +399,19 @@ def translate(job, metadata):
     caption = job / 'caption.txt'
     text = caption.read_text(encoding='utf-8') if caption.exists() else ''
     image = None if text else prepare_image(job, metadata)
-    prompt = TEXT_PROMPT + json.dumps(text, ensure_ascii=False) if text else PROMPT
     config = saved_settings()
+    job_languages = languages.normalize_languages(metadata.get('languages') or config.get('languages'))
+    tspec = languages.build_translation_spec(job_languages)
+    fields = tspec['fields']
+    schema = tspec['schema']
+    prompt = tspec['text_prompt'](text) if text else tspec['image_prompt']
     provider = config.get('provider', 'codex')
     started = time.monotonic()
     try:
         if provider == 'gemini':
-            row = gemini_translate(config, prompt, image)
+            row = gemini_translate(config, prompt, image, schema=schema)
         else:
-            atomic_write(job / 'schema.json', json.dumps(SCHEMA))
+            atomic_write(job / 'schema.json', json.dumps(schema))
             command = [codex_program(), 'exec', '--ignore-user-config', '--ephemeral', '--skip-git-repo-check',
                        '--sandbox', 'read-only', '--color', 'never', '--cd', str(job),
                        '--output-schema', str(job / 'schema.json'),
@@ -388,18 +424,21 @@ def translate(job, metadata):
             if result.returncode:
                 raise RuntimeError('Codex failed; check your connection, sign-in and available usage.')
             row = json.loads((job / 'result.json').read_text(encoding='utf-8'))
-        if type(row.get('found')) is not bool or any(not isinstance(row.get(k), str) for k in FIELDS):
+        if type(row.get('found')) is not bool or any(not isinstance(row.get(k), str) for k in fields):
             raise RuntimeError('Incomplete translation')
         if text and row['found']:
             row['expression'] = text
-        if row['found'] and any(not row[k].strip() or len(row[k]) > 6000 for k in FIELDS):
+        if row['found'] and any(not row[k].strip() or len(row[k]) > 6000 for k in fields):
             raise RuntimeError('Missing translation field')
+        if row['found'] and not tspec['spec']['is_legacy_french']:
+            row['languages'] = job_languages
+            row['details'] = [row[item['key']] for item in tspec['spec']['details']]
         return row
     finally:
         event(metadata['id'], provider, time.monotonic() - started)
 
 
-def gemini_translate(config, prompt, image):
+def gemini_translate(config, prompt, image, schema=None):
     key = config.get('gemini_key')
     if not key:
         raise RuntimeError('Connect a Gemini API key first.')
@@ -410,7 +449,7 @@ def gemini_translate(config, prompt, image):
     request = urllib.request.Request(
         'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent',
         data=json.dumps({'contents': [{'parts': parts}], 'generationConfig': {
-            'responseMimeType': 'application/json', 'responseJsonSchema': SCHEMA}}).encode(),
+            'responseMimeType': 'application/json', 'responseJsonSchema': schema or SCHEMA}}).encode(),
         headers={'Content-Type': 'application/json', 'x-goog-api-key': key}, method='POST')
     try:
         with urllib.request.urlopen(request, timeout=90) as response:
