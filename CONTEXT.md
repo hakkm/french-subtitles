@@ -72,6 +72,14 @@ Generalized the extension, desktop companion, and Google Docs receiver from Fren
 - Live Windows 11 Edge/Chrome capture and Google Docs save with a non-French language configuration (e.g., `English → Arabic + English explanation`) using the updated ZIP in the VM share.
 - GitHub Actions CI matrix run across `ubuntu-22.04`, `macos-latest`, and `windows-latest` after pushing these changes.
 
+## Multiple connected Google Docs per language configuration — 2026-12-10
+
+Added multi-document management across Browser Edition, Desktop Companion, and the Options UI:
+
+- **Saved Doc registry**: Browser Edition (`sceneDocs` / `sceneActiveDocId` in `chrome.storage.local`) and Desktop Companion (`docs` / `active_doc_id` in `config.json`) now retain multiple connected Google Docs with each Doc's name and language configuration, automatically migrating single-deployment setups on load. Queued captures snapshot their target `docId` and `languages` so switching Docs does not misroute pending uploads.
+- **Options UI dropdown, Add New Doc, and auto-suggested name**: Added connected-Doc dropdowns (`#active-doc` and `#lang-doc`), a **Document name** input (`#doc-name`) auto-populated with a suggested default name derived from the selected languages (e.g., `English expressions (Arabic · English)`, `Spanish expressions (English)`, or `Mes expressions françaises` for default French), and persistent **Add new Google Doc** / **Add new Doc for this config** buttons available both at initial setup and when updating languages later.
+- **Verified on Ubuntu**: All 39 Python tests (including `test_multiple_connected_docs_and_switching`), the Apps Script receiver suite, `test_browser_capture.mjs`, `test_browser_only.mjs`, `test_multilang_platforms.mjs` (Chromium and Brave, verifying auto-suggested names, connecting a second Doc for Spanish, routing captures to each Doc, and switching back via `#active-doc`), and `test_browser_google_setup.mjs` (Chrome, Web, and Brave) passed. Rebuilt `dist/french-scene-capture-browser-google.zip` and refreshed the Windows VM shared copy. Live multi-Doc provisioning against Google in a browser remains pending user testing.
+
 ## Historical implementation notes
 
 The entries below describe earlier versions and the original deployment. Dates, test results, and deployment observations apply to the snapshots described there.

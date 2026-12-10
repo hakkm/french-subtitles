@@ -1,6 +1,6 @@
 import {browserOnly} from './capture-client.js';
 import {translate} from './browser-gemini.js';
-import {googleSetupState, provisionGoogle} from './browser-google-setup.js';
+import {docUrl, googleSetupState, provisionGoogle} from './browser-google-setup.js';
 import {captureSource, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
 import {languageSpec, normalizeLanguages, toUploadPayload} from './languages.js';
 
@@ -9,6 +9,42 @@ const jobPrefix = 'sceneJob:';
 const alarm = 'scene-queue';
 let active;
 let running;
+
+function sameLanguages(a, b) {
+  const x = normalizeLanguages(a);
+  const y = normalizeLanguages(b);
+  return x.source === y.source && x.target1 === y.target1 &&
+    x.target2 === y.target2 && x.explanation === y.explanation;
+}
+
+async function loadDocs() {
+  const {sceneDocs, sceneActiveDocId, sceneDeployment, sceneLanguages} =
+    await local.get(['sceneDocs', 'sceneActiveDocId', 'sceneDeployment', 'sceneLanguages']);
+  let docs = Array.isArray(sceneDocs) ? sceneDocs.filter(item => item && item.id && item.endpoint && item.key) : [];
+  if (!docs.length && sceneDeployment?.endpoint && sceneDeployment?.key) {
+    const languages = normalizeLanguages(sceneDeployment.languages || sceneLanguages);
+    docs = [{
+      id: sceneDeployment.id || 'default',
+      name: sceneDeployment.name || languageSpec(languages).docTitle,
+      endpoint: sceneDeployment.endpoint,
+      key: sceneDeployment.key,
+      documentId: sceneDeployment.documentId || '',
+      languages
+    }];
+  }
+  const activeDoc = docs.find(item => item.id === sceneActiveDocId) || docs[0] || null;
+  return {docs, activeDoc};
+}
+
+function publicDocs(docs) {
+  return docs.map(item => ({
+    id: item.id,
+    name: item.name,
+    documentId: item.documentId || '',
+    document: docUrl(item.documentId),
+    languages: normalizeLanguages(item.languages)
+  }));
+}
 
 async function jobs() {
   const records = await local.get(null);
@@ -28,9 +64,9 @@ function runQueue() {
 }
 
 async function processQueue() {
-  const {sceneGeminiKey, sceneDeployment, sceneLanguages} =
-    await local.get(['sceneGeminiKey', 'sceneDeployment', 'sceneLanguages']);
-  let verifiedMinLayout = 0;
+  const {sceneGeminiKey, sceneLanguages} = await local.get(['sceneGeminiKey', 'sceneLanguages']);
+  const {docs, activeDoc} = await loadDocs();
+  const verifiedByEndpoint = new Map();
   const now = Date.now();
   for (const {key, job} of await jobs()) {
     if (job.state === 'failed' || job.blocked || job.after > now) continue;
@@ -61,14 +97,16 @@ async function processQueue() {
         active = undefined;
       }
     }
-    if (!sceneDeployment) continue;
+    const targetDoc = (job.docId && docs.find(item => item.id === job.docId)) || activeDoc;
+    if (!targetDoc) continue;
     try {
-      if (verifiedMinLayout < spec.minLayoutVersion) {
-        const status = await receiverStatus(sceneDeployment.endpoint, spec.minLayoutVersion);
-        verifiedMinLayout = status.layout_version;
+      const verifiedLayout = verifiedByEndpoint.get(targetDoc.endpoint) || 0;
+      if (verifiedLayout < spec.minLayoutVersion) {
+        const status = await receiverStatus(targetDoc.endpoint, spec.minLayoutVersion);
+        verifiedByEndpoint.set(targetDoc.endpoint, status.layout_version);
       }
       const payload = toUploadPayload(job.row, jobLanguages);
-      await receiverPost(sceneDeployment.endpoint, {...payload, token: sceneDeployment.key,
+      await receiverPost(targetDoc.endpoint, {...payload, token: targetDoc.key,
         capture_id: key.slice(jobPrefix.length), source: job.source}, spec.minLayoutVersion);
       await finish(key, 'saved');
     } catch (error) {
@@ -81,7 +119,7 @@ async function processQueue() {
   const remaining = await jobs();
   if (!remaining.length) await local.remove('sceneUpload');
   if (remaining.some(({job}) => !job.blocked && (job.state === 'queued' ? sceneGeminiKey :
-    job.state === 'pending' && sceneDeployment))) {
+    job.state === 'pending' && Boolean((job.docId && docs.find(item => item.id === job.docId)) || activeDoc)))) {
     // A one-shot alarm survives the worker going idle, and rechecks interrupted work.
     await chrome.alarms.create(alarm, {delayInMinutes: 1});
   }
@@ -95,9 +133,11 @@ async function finish(key, outcome) {
 export async function enqueueBrowser({input, source}) {
   const {sceneGeminiKey, sceneLanguages} = await local.get(['sceneGeminiKey', 'sceneLanguages']);
   if (!sceneGeminiKey) throw new Error('Connect Gemini in the extension options first.');
+  const {activeDoc} = await loadDocs();
   const id = crypto.randomUUID().replaceAll('-', '');
   await local.set({[jobPrefix + id]: {state: 'queued', input,
     languages: normalizeLanguages(sceneLanguages),
+    docId: activeDoc?.id || '',
     source: captureSource(source), created: Date.now()}});
   await chrome.alarms.create(alarm, {delayInMinutes: 1});
   void runQueue();
@@ -106,32 +146,83 @@ export async function enqueueBrowser({input, source}) {
 
 async function activateDeployment(deployment) {
   if (running) await running;
-  await local.set({sceneDeployment: deployment});
+  const {docs} = await loadDocs();
+  const languages = normalizeLanguages(deployment.languages);
+  const name = (typeof deployment.name === 'string' && deployment.name.trim().slice(0, 120)) ||
+    languageSpec(languages).docTitle;
+  const existing = docs.find(item => item.endpoint === deployment.endpoint);
+  let activeDoc;
+  if (existing) {
+    activeDoc = {...existing, ...deployment, name, languages,
+      documentId: deployment.documentId || existing.documentId || ''};
+    docs[docs.indexOf(existing)] = activeDoc;
+  } else {
+    activeDoc = {
+      id: deployment.id || crypto.randomUUID(),
+      name,
+      endpoint: deployment.endpoint,
+      key: deployment.key,
+      documentId: deployment.documentId || '',
+      languages
+    };
+    docs.push(activeDoc);
+  }
+  await local.set({sceneDocs: docs, sceneActiveDocId: activeDoc.id, sceneDeployment: activeDoc});
   await local.remove('sceneUpload');
   for (const {key, job} of await jobs()) {
-    if (job.state === 'pending') await local.set({[key]: {...job, blocked: false, after: 0}});
+    if (job.state === 'pending' && (!job.docId || job.docId === activeDoc.id)) {
+      await local.set({[key]: {...job, blocked: false, after: 0}});
+    }
   }
   void runQueue();
+  return activeDoc;
 }
 
 async function command(request) {
-  const {sceneGeminiKey, sceneDeployment, sceneLatest, sceneUpload, sceneLanguages} =
-    await local.get(['sceneGeminiKey', 'sceneDeployment', 'sceneLatest', 'sceneUpload', 'sceneLanguages']);
+  const {sceneGeminiKey, sceneLatest, sceneUpload, sceneLanguages} =
+    await local.get(['sceneGeminiKey', 'sceneLatest', 'sceneUpload', 'sceneLanguages']);
+  const {docs, activeDoc} = await loadDocs();
   const languages = normalizeLanguages(sceneLanguages);
   const spec = languageSpec(languages);
   switch (request.operation) {
     case 'status': {
       const queue = {queued: 0, processing: 0, pending: 0, failed: 0};
       for (const {key, job} of await jobs()) queue[key === active ? 'processing' : job.state]++;
-      return {...await googleSetupState(sceneDeployment), provider: 'gemini', geminiConnected: Boolean(sceneGeminiKey),
-        googleConnected: Boolean(sceneDeployment), languages, queue, latest: sceneLatest,
-        upload: sceneUpload || (queue.pending && !sceneDeployment
+      return {...await googleSetupState(activeDoc), provider: 'gemini', geminiConnected: Boolean(sceneGeminiKey),
+        googleConnected: Boolean(activeDoc), docs: publicDocs(docs), activeDocId: activeDoc?.id || '',
+        languages, queue, latest: sceneLatest,
+        upload: sceneUpload || (queue.pending && !activeDoc
           ? {message: 'Connect Google Docs to upload queued captures.'} : null)};
     }
     case 'set_languages': {
       const next = normalizeLanguages(request.languages);
-      await local.set({sceneLanguages: next});
-      return {languages: next};
+      const updates = {sceneLanguages: next};
+      let nextDoc = activeDoc;
+      if (typeof request.docId === 'string' && request.docId) {
+        const chosen = docs.find(item => item.id === request.docId);
+        if (chosen) nextDoc = chosen;
+      } else {
+        const matching = docs.find(item => sameLanguages(item.languages, next));
+        if (matching) nextDoc = matching;
+      }
+      if (nextDoc) {
+        updates.sceneActiveDocId = nextDoc.id;
+        updates.sceneDeployment = nextDoc;
+      }
+      await local.set(updates);
+      return {languages: next, activeDocId: nextDoc?.id || ''};
+    }
+    case 'select_doc': {
+      const chosen = docs.find(item => item.id === request.docId);
+      if (!chosen) throw new Error('Selected Google Doc was not found.');
+      const updates = {sceneActiveDocId: chosen.id, sceneDeployment: chosen};
+      if (request.syncLanguages && chosen.languages) {
+        updates.sceneLanguages = normalizeLanguages(chosen.languages);
+      }
+      await local.set(updates);
+      await local.remove('sceneUpload');
+      void runQueue();
+      return {activeDocId: chosen.id, languages: updates.sceneLanguages || languages};
     }
     case 'set_provider': {
       const key = request.key || sceneGeminiKey;
@@ -144,18 +235,22 @@ async function command(request) {
       return {};
     }
     case 'connect_google': {
-      const {endpoint, key} = request;
+      const {endpoint, key, name} = request;
+      const docLanguages = normalizeLanguages(request.languages || languages);
+      const docSpec = languageSpec(docLanguages);
       validateDeployment(endpoint, key);
-      const status = await receiverStatus(endpoint, spec.minLayoutVersion);
+      const status = await receiverStatus(endpoint, docSpec.minLayoutVersion);
       if (status.connection_check === true) {
-        await receiverPost(endpoint, {token: key, check_connection: true}, spec.minLayoutVersion);
+        await receiverPost(endpoint, {token: key, check_connection: true}, docSpec.minLayoutVersion);
       }
-      await activateDeployment({endpoint, key});
-      return {checked: status.connection_check === true};
+      const saved = await activateDeployment({endpoint, key, name, languages: docLanguages});
+      return {checked: status.connection_check === true, docId: saved.id};
     }
-    case 'provision_google':
-      await provisionGoogle(activateDeployment, request.accessToken, languages);
+    case 'provision_google': {
+      const docLanguages = normalizeLanguages(request.languages || languages);
+      await provisionGoogle(activateDeployment, request.accessToken, docLanguages, request.name);
       return {};
+    }
     case 'retry':
       if (running) await running;
       await local.remove('sceneUpload');

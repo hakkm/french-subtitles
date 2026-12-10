@@ -122,14 +122,19 @@ def receiver_check(config, min_layout=None):
     return True
 
 
-def provision():
+def provision(custom_name='', doc_languages=None):
     client = oauth_client()
     if not client:
         raise RuntimeError('This build has no Google OAuth client configured.')
-    spec = languages.language_spec(capture.saved_settings().get('languages'))
     with capture.locked('.google-setup.lock', blocking=False):
         draft_path = capture.ROOT / 'google-setup.json'
         draft = json.loads(draft_path.read_text(encoding='utf-8')) if draft_path.exists() else {}
+        active_languages = languages.normalize_languages(
+            draft.get('languages') or doc_languages or capture.saved_settings().get('languages')
+        )
+        spec = languages.language_spec(active_languages)
+        title = (custom_name.strip()[:120] if isinstance(custom_name, str) and custom_name.strip() else '') or \
+            (draft.get('name', '').strip() if isinstance(draft.get('name'), str) else '') or spec['doc_title']
         if not draft.get('web_app_url'):
             token = authorize(client)
 
@@ -137,8 +142,9 @@ def provision():
                 capture.atomic_write(draft_path, json.dumps(draft))
 
             if 'document_id' not in draft:
-                document = google_request(token, 'POST', DOCS, {'title': spec['doc_title']})
-                draft.update(document_id=document['documentId'], write_token=secrets.token_urlsafe(48))
+                document = google_request(token, 'POST', DOCS, {'title': title})
+                draft.update(document_id=document['documentId'], write_token=secrets.token_urlsafe(48),
+                             name=title, languages=active_languages)
                 save()
             if 'script_id' not in draft:
                 project = google_request(token, 'POST', SCRIPT,
@@ -193,8 +199,29 @@ def provision():
         except (RuntimeError, OSError, ValueError) as exc:
             raise RuntimeError('Authorize the new script in the setup links, then resume Google setup.') from exc
         with capture.locked('.settings.lock'):
+            saved = capture.saved_settings()
+            docs = saved.get('docs') if isinstance(saved.get('docs'), list) else []
+            if not docs and saved.get('web_app_url') and saved.get('write_token'):
+                prev_langs = languages.normalize_languages(saved.get('languages'))
+                docs = [{
+                    'id': 'default',
+                    'name': languages.language_spec(prev_langs)['doc_title'],
+                    'web_app_url': saved['web_app_url'],
+                    'write_token': saved['write_token'],
+                    'document_id': saved.get('document_id', ''),
+                    'languages': prev_langs,
+                }]
+            entry = {
+                'id': secrets.token_hex(8),
+                'name': draft.get('name') or title,
+                'web_app_url': settings['web_app_url'],
+                'write_token': settings['write_token'],
+                'document_id': settings['document_id'],
+                'languages': draft.get('languages') or active_languages,
+            }
+            docs = [item for item in docs if item.get('web_app_url') != entry['web_app_url']] + [entry]
             capture.atomic_write(capture.ROOT / 'config.json',
-                json.dumps({**capture.saved_settings(), **settings}))
+                json.dumps({**saved, **settings, 'docs': docs, 'active_doc_id': entry['id']}))
         draft_path.unlink()
         return settings['document_id']
 

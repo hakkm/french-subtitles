@@ -11,6 +11,10 @@ let activeProvider;
 let savedGeminiKey = false;
 let replacingGeminiKey = false;
 let googleSetupNeedsConsent = false;
+let googleSetupAvailable = false;
+let connectedDocs = [];
+let activeDocId = '';
+let docNameEdited = false;
 
 async function call(operation, fields = {}) {
   const reply = await captureRequest({operation, ...fields});
@@ -22,6 +26,19 @@ function link(id, url) {
   const anchor = get(id);
   anchor.hidden = !url;
   if (url) anchor.href = url;
+}
+
+function sameLanguages(a, b) {
+  const x = normalizeLanguages(a);
+  const y = normalizeLanguages(b);
+  return x.source === y.source && x.target1 === y.target1 &&
+    x.target2 === y.target2 && x.explanation === y.explanation;
+}
+
+function langSummary(languages) {
+  const cfg = normalizeLanguages(languages);
+  const targets = [cfg.target1, cfg.target2].filter(Boolean).join('+');
+  return cfg.explanation ? `${cfg.source} → ${targets} (${cfg.explanation})` : `${cfg.source} → ${targets}`;
 }
 
 function populateLanguageSelects() {
@@ -80,6 +97,30 @@ function readLanguageForm() {
   return normalizeLanguages(values);
 }
 
+function populateDocSelects() {
+  const hasDocs = connectedDocs.length > 0;
+  get('doc-selector').hidden = !hasDocs;
+  get('lang-doc-row').hidden = !hasDocs;
+  get('add-doc-for-lang').hidden = !googleSetupAvailable && !hasDocs;
+  const activeSelect = get('active-doc');
+  const langSelect = get('lang-doc');
+  for (const select of [activeSelect, langSelect]) {
+    select.innerHTML = '';
+    for (const doc of connectedDocs) {
+      const option = document.createElement('option');
+      option.value = doc.id;
+      option.textContent = `${doc.name} (${langSummary(doc.languages)})`;
+      select.append(option);
+    }
+  }
+  if (hasDocs && activeDocId) {
+    activeSelect.value = activeDocId;
+    const currentForm = readLanguageForm();
+    const matching = connectedDocs.find(doc => sameLanguages(doc.languages, currentForm));
+    langSelect.value = matching ? matching.id : activeDocId;
+  }
+}
+
 function updateLanguagePreview() {
   for (const field of langIds) {
     const select = get(`lang-${field}`);
@@ -88,11 +129,21 @@ function updateLanguagePreview() {
     custom.hidden = !isCustom;
     custom.required = isCustom && (field === 'source' || field === 'target1');
   }
-  const spec = languageSpec(readLanguageForm());
+  const current = readLanguageForm();
+  const spec = languageSpec(current);
   const ocrMode = spec.ocrLang === 'fra' ? 'Local OCR (French) + AI fallback'
     : spec.ocrLang === 'eng' ? 'Local OCR (English) + AI fallback'
     : 'AI vision directly when no captions are found';
   get('lang-preview').textContent = `Columns: ${spec.headers.join(' | ')} · Image capture: ${ocrMode}.`;
+  const nameInput = get('doc-name');
+  if (!docNameEdited || !nameInput.value.trim()) {
+    nameInput.value = spec.docTitle;
+    docNameEdited = false;
+  }
+  if (connectedDocs.length > 0) {
+    const matching = connectedDocs.find(doc => sameLanguages(doc.languages, current));
+    if (matching) get('lang-doc').value = matching.id;
+  }
 }
 
 function providerFields() {
@@ -127,8 +178,11 @@ async function refresh() {
   try {
     const state = await call('status');
     googleSetupNeedsConsent = state.googleSetupNeedsConsent === true;
+    googleSetupAvailable = state.googleSetupAvailable === true;
     activeProvider = state.provider;
     savedGeminiKey = state.geminiConnected;
+    connectedDocs = Array.isArray(state.docs) ? state.docs : [];
+    activeDocId = state.activeDocId || '';
     const languages = normalizeLanguages(state.languages);
     await chrome.storage.local.set({sceneLanguages: languages});
     if (!initialized) {
@@ -138,17 +192,21 @@ async function refresh() {
       if (browserOnly && !state.googleSetupAvailable && !state.googleConnected) get('google-deployment').open = true;
       initialized = true;
     }
+    populateDocSelects();
     providerFields();
     feedback('companion', browserOnly ? 'Browser-only capture' : 'Desktop companion connected.', 'success');
-    get('auto-setup').hidden = !state.googleSetupAvailable || state.googleConnected;
-    get('provision').textContent = state.googleSetupStarted || state.document ? 'Resume Google setup'
+    // Keep auto-setup visible even after connecting a Doc so users can add new Docs for other language configs.
+    get('auto-setup').hidden = !state.googleSetupAvailable;
+    get('provision').textContent = state.googleSetupStarted ? 'Resume Google setup'
+      : state.googleConnected ? 'Add new Google Doc'
       : browserOnly ? 'Sign in with Google' : 'Create Google Doc and deploy script';
+    const activeDoc = connectedDocs.find(doc => doc.id === activeDocId);
     const googleMessage = state.googleConnected ? 'Google Docs connected.'
       : state.googleSetupAvailable ? 'Create a Doc and connect it to the capture app.'
       : state.googleSetupError || (browserOnly ? 'Google sign-in needs a build configured with a Google OAuth client. You can connect an existing deployment below.'
         : 'Add a Google Cloud Desktop OAuth client to create a Doc automatically, or connect an existing deployment below.');
     feedback('google-state', googleMessage, state.googleConnected ? 'success' : state.googleSetupError ? 'error' : '');
-    link('document-link', state.document);
+    link('document-link', state.document || activeDoc?.document);
     link('script-link', state.script);
     for (const name of ['queued', 'processing', 'pending', 'failed']) {
       get(`${name}-count`).textContent = state.queue[name];
@@ -179,6 +237,24 @@ async function submit(button, result, action) {
   }
 }
 
+async function runProvision(button, resultId) {
+  await submit(button, resultId, async () => {
+    const currentLanguages = readLanguageForm();
+    const docName = get('doc-name').value.trim() || languageSpec(currentLanguages).docTitle;
+    await call('set_languages', {languages: currentLanguages});
+    await chrome.storage.local.set({sceneLanguages: currentLanguages});
+    // Start consent from the options click so Chrome receives the user gesture.
+    const fields = {
+      name: docName,
+      languages: currentLanguages,
+      ...(browserOnly && googleSetupNeedsConsent ? {accessToken: await authorizeBrowserGoogle()} : {})
+    };
+    await call('provision_google', fields);
+    docNameEdited = false;
+    return `Google Doc and Apps Script connected (${docName}).`;
+  });
+}
+
 populateLanguageSelects();
 for (const field of langIds) {
   get(`lang-${field}`).addEventListener('change', () => {
@@ -187,16 +263,43 @@ for (const field of langIds) {
   });
   get(`lang-${field}-custom`).addEventListener('input', updateLanguagePreview);
 }
+get('doc-name').addEventListener('input', () => {
+  docNameEdited = Boolean(get('doc-name').value.trim());
+});
 get('languages-form').addEventListener('submit', event => {
   event.preventDefault();
   void submit(event.submitter, 'languages-result', async () => {
     const next = readLanguageForm();
-    const reply = await call('set_languages', {languages: next});
+    const chosenDoc = connectedDocs.length ? get('lang-doc').value : '';
+    const reply = await call('set_languages', {languages: next, docId: chosenDoc});
     const saved = normalizeLanguages(reply.languages || next);
     await chrome.storage.local.set({sceneLanguages: saved});
     for (const field of langIds) setLanguageField(field, saved[field]);
     updateLanguagePreview();
     return 'Language settings saved.';
+  });
+});
+get('add-doc-for-lang').addEventListener('click', event => {
+  if (googleSetupAvailable) {
+    void runProvision(event.currentTarget, 'google-result');
+  } else {
+    get('google-deployment').open = true;
+    get('doc-name').focus();
+  }
+});
+get('active-doc').addEventListener('change', event => {
+  const docId = event.currentTarget.value;
+  void submit(event.currentTarget, 'google-result', async () => {
+    const reply = await call('select_doc', {docId, syncLanguages: true});
+    if (reply.languages) {
+      const saved = normalizeLanguages(reply.languages);
+      await chrome.storage.local.set({sceneLanguages: saved});
+      for (const field of langIds) setLanguageField(field, saved[field]);
+      docNameEdited = false;
+      updateLanguagePreview();
+    }
+    const chosen = connectedDocs.find(doc => doc.id === docId);
+    return chosen ? `Switched active Doc to “${chosen.name}”.` : 'Switched active Google Doc.';
   });
 });
 
@@ -242,20 +345,22 @@ get('cancel-gemini-key').addEventListener('click', () => {
   get('replace-gemini-key').focus();
 });
 get('provision').addEventListener('click', event => {
-  void submit(event.currentTarget, 'google-result', async () => {
-    // Start consent from the options click so Chrome receives the user gesture.
-    const fields = browserOnly && googleSetupNeedsConsent ? {accessToken: await authorizeBrowserGoogle()} : {};
-    await call('provision_google', fields);
-    return 'Google Doc and Apps Script connected.';
-  });
+  void runProvision(event.currentTarget, 'google-result');
 });
 get('google-form').addEventListener('submit', event => {
   event.preventDefault();
   void submit(event.submitter, 'google-result', async () => {
-    const reply = await call('connect_google', {endpoint: get('deployment').value.trim(),
-      key: get('write-token').value.trim()});
+    const currentLanguages = readLanguageForm();
+    const docName = get('doc-name').value.trim() || languageSpec(currentLanguages).docTitle;
+    const reply = await call('connect_google', {
+      endpoint: get('deployment').value.trim(),
+      key: get('write-token').value.trim(),
+      name: docName,
+      languages: currentLanguages
+    });
     get('write-token').value = '';
-    return reply.checked ? 'Google Docs connection verified.' : 'Receiver version verified. Try a capture to confirm access.';
+    docNameEdited = false;
+    return reply.checked ? `Google Docs connection verified. (${docName})` : 'Receiver version verified. Try a capture to confirm access.';
   });
 });
 get('retry').addEventListener('click', event => {
@@ -267,6 +372,6 @@ get('retry').addEventListener('click', event => {
 get('refresh').addEventListener('click', () => { void refresh(); });
 chrome.storage.onChanged.addListener(changes => {
   if ('captureStatus' in changes || (browserOnly && Object.keys(changes).some(
-    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
+    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneDocs', 'sceneActiveDocId', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
 });
 void refresh();

@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import secrets
 import struct
 import subprocess
 import sys
@@ -44,6 +45,41 @@ def save_settings(values):
             json.dumps({**capture.saved_settings(), **values}))
 
 
+def saved_docs(config):
+    raw = config.get('docs')
+    docs = [item for item in raw if isinstance(item, dict) and item.get('id') and item.get('web_app_url') and item.get('write_token')] if isinstance(raw, list) else []
+    if not docs and config.get('web_app_url') and config.get('write_token'):
+        langs = languages.normalize_languages(config.get('languages'))
+        docs = [{
+            'id': 'default',
+            'name': languages.language_spec(langs)['doc_title'],
+            'web_app_url': config['web_app_url'],
+            'write_token': config['write_token'],
+            'document_id': config.get('document_id', ''),
+            'languages': langs,
+        }]
+    active = next((item for item in docs if item['id'] == config.get('active_doc_id')), docs[0] if docs else None)
+    return docs, active
+
+
+def public_docs(docs):
+    result = []
+    for item in docs:
+        doc_id = item.get('document_id', '')
+        result.append({
+            'id': item['id'],
+            'name': item.get('name') or languages.language_spec(item.get('languages'))['doc_title'],
+            'documentId': doc_id,
+            'document': f'https://docs.google.com/document/d/{doc_id}/edit' if re.fullmatch(r'[\w-]+', doc_id) else '',
+            'languages': languages.normalize_languages(item.get('languages')),
+        })
+    return result
+
+
+def same_languages(a, b):
+    return languages.normalize_languages(a) == languages.normalize_languages(b)
+
+
 def status():
     config = capture.saved_settings()
     counts = {'queued': 0, 'processing': 0, 'failed': 0, 'pending': 0}
@@ -77,8 +113,9 @@ def status():
         upload = json.loads(problem.read_text(encoding='utf-8'))
     except FileNotFoundError:
         upload = None
+    docs, active_doc = saved_docs(config)
     script = setup.get('script_id', '')
-    doc = config.get('document_id') or setup.get('document_id', '')
+    doc = setup.get('document_id') or (active_doc.get('document_id', '') if active_doc else config.get('document_id', ''))
     try:
         google_setup_available = google_setup.oauth_client() is not None
         google_setup_error = ''
@@ -86,8 +123,9 @@ def status():
         google_setup_available = False
         google_setup_error = str(exc) if isinstance(exc, RuntimeError) else 'The Google OAuth client file could not be read.'
     return {'provider': config.get('provider', 'codex'), 'geminiConnected': bool(config.get('gemini_key')),
-            'googleConnected': bool(config.get('web_app_url')), 'googleSetupAvailable': google_setup_available,
-            'googleSetupError': google_setup_error,
+            'googleConnected': bool(active_doc), 'googleSetupAvailable': google_setup_available,
+            'googleSetupError': google_setup_error, 'googleSetupStarted': bool(setup),
+            'docs': public_docs(docs), 'activeDocId': active_doc['id'] if active_doc else '',
             'languages': languages.normalize_languages(config.get('languages')),
             'document': f'https://docs.google.com/document/d/{doc}/edit' if re.fullmatch(r'[\w-]+', doc) else '',
             'script': f'https://script.google.com/home/projects/{script}/edit' if re.fullmatch(r'[\w-]+', script) else '',
@@ -102,9 +140,33 @@ def command(request):
             capture.kick()
         return state
     if operation == 'set_languages':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
         next_languages = languages.normalize_languages(request.get('languages'))
-        save_settings({'languages': next_languages})
-        return {'languages': next_languages}
+        updates = {'languages': next_languages}
+        chosen = None
+        if isinstance(request.get('docId'), str) and request['docId']:
+            chosen = next((item for item in docs if item['id'] == request['docId']), None)
+        if chosen is None:
+            chosen = next((item for item in docs if same_languages(item.get('languages'), next_languages)), active_doc)
+        if chosen:
+            updates.update(active_doc_id=chosen['id'], web_app_url=chosen['web_app_url'],
+                           write_token=chosen['write_token'], document_id=chosen.get('document_id', ''))
+        save_settings(updates)
+        return {'languages': next_languages, 'activeDocId': chosen['id'] if chosen else ''}
+    if operation == 'select_doc':
+        saved = capture.saved_settings()
+        docs, _ = saved_docs(saved)
+        chosen = next((item for item in docs if item['id'] == request.get('docId')), None)
+        if not chosen:
+            raise ValueError('Selected Google Doc was not found.')
+        updates = {'active_doc_id': chosen['id'], 'web_app_url': chosen['web_app_url'],
+                   'write_token': chosen['write_token'], 'document_id': chosen.get('document_id', '')}
+        if request.get('syncLanguages') and chosen.get('languages'):
+            updates['languages'] = languages.normalize_languages(chosen['languages'])
+        save_settings(updates)
+        capture.atomic_write(capture.ROOT / '.retry-upload', '')
+        return {'activeDocId': chosen['id'], 'languages': updates.get('languages') or languages.normalize_languages(saved.get('languages'))}
     if operation == 'capture':
         browser_input = request.get('input')
         if not isinstance(browser_input, dict):
@@ -135,18 +197,32 @@ def command(request):
             return {}
         raise ValueError('Choose Codex or Gemini.')
     if operation == 'provision_google':
-        doc = google_setup.provision()
+        doc = google_setup.provision(request.get('name', ''), request.get('languages'))
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'documentId': doc}
     if operation == 'connect_google':
         endpoint, key = request.get('endpoint', ''), request.get('key', '')
         google_setup.validate_endpoint(endpoint, key)
+        saved = capture.saved_settings()
+        doc_languages = languages.normalize_languages(request.get('languages') or saved.get('languages'))
+        spec = languages.language_spec(doc_languages)
         config = {'web_app_url': endpoint, 'write_token': key}
-        spec = languages.language_spec(capture.saved_settings().get('languages'))
         tested = google_setup.receiver_check(config, min_layout=spec['min_layout_version'])
-        save_settings({**config, 'document_id': ''})
+        docs, _ = saved_docs(saved)
+        name = (request.get('name', '').strip()[:120] if isinstance(request.get('name'), str) and request.get('name').strip() else '') or spec['doc_title']
+        existing = next((item for item in docs if item['web_app_url'] == endpoint), None)
+        entry = {
+            'id': existing['id'] if existing else secrets.token_hex(8),
+            'name': name,
+            'web_app_url': endpoint,
+            'write_token': key,
+            'document_id': existing.get('document_id', '') if existing else '',
+            'languages': doc_languages,
+        }
+        docs = [item for item in docs if item['web_app_url'] != endpoint] + [entry]
+        save_settings({**config, 'document_id': entry['document_id'], 'docs': docs, 'active_doc_id': entry['id']})
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
-        return {'checked': tested}
+        return {'checked': tested, 'docId': entry['id']}
     if operation == 'retry':
         capture.run(SimpleNamespace(retry=True))
         return {}

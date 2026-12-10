@@ -43,13 +43,14 @@ class LanguageGeneralizationTests(unittest.TestCase):
         self.assertEqual(en_ar_en['ocr_lang'], 'eng')
         self.assertEqual(en_ar_en['headers'], ['English expression', 'الترجمة العربية', 'Explanation in English'])
         self.assertEqual(en_ar_en['column_rtl'], [False, True, False])
-        self.assertEqual(en_ar_en['doc_title'], 'English expressions')
+        self.assertEqual(en_ar_en['doc_title'], 'English expressions (Arabic · English)')
 
         # Spanish -> English only (1 detail column, vision directly)
         es_en = languages.language_spec({'source': 'es', 'target1': 'en', 'target2': '', 'explanation': ''})
         self.assertEqual(es_en['ocr_lang'], '')
         self.assertEqual(es_en['headers'], ['Spanish expression', 'English translation'])
         self.assertEqual(es_en['column_rtl'], [False, False])
+        self.assertEqual(es_en['doc_title'], 'Spanish expressions (English)')
 
         # Custom language + auto-detect + duplicate target2 deduplicated
         custom = languages.language_spec({'source': 'auto', 'target1': 'Swedish', 'target2': 'swedish', 'explanation': 'source'})
@@ -129,6 +130,37 @@ class LanguageGeneralizationTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, r'layout 7\+'):
                         capture.upload_pending(config)
                 self.assertTrue((pending / ('a' * 32 + '.json')).exists())
+
+    def test_multiple_connected_docs_and_switching(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            en_langs = {'source': 'en', 'target1': 'ar', 'target2': '', 'explanation': 'en'}
+            es_langs = {'source': 'es', 'target1': 'en', 'target2': '', 'explanation': ''}
+
+            def fake_urlopen(req, timeout=0):
+                if req.get_method() == 'GET':
+                    return _FakeResponse({'ok': True, 'service': 'french-text-capture',
+                        'schema_version': 2, 'layout_version': 7, 'connection_check': True})
+                return _FakeResponse({'ok': True, 'schema_version': 2, 'layout_version': 7})
+
+            with mock.patch.object(capture, 'ROOT', root), mock.patch.object(capture, 'notify'), \
+                    mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
+                r1 = desktop.command({'operation': 'connect_google',
+                    'endpoint': 'https://script.google.com/macros/s/doc-en/exec',
+                    'key': 'a' * 40, 'name': 'My English Doc', 'languages': en_langs})
+                r2 = desktop.command({'operation': 'connect_google',
+                    'endpoint': 'https://script.google.com/macros/s/doc-es/exec',
+                    'key': 'b' * 40, 'languages': es_langs})
+                state = desktop.status()
+                self.assertEqual(len(state['docs']), 2)
+                self.assertEqual(state['activeDocId'], r2['docId'])
+                self.assertEqual({d['name'] for d in state['docs']}, {'My English Doc', 'Spanish expressions (English)'})
+
+                # Switch back to English Doc and sync languages
+                switched = desktop.command({'operation': 'select_doc', 'docId': r1['docId'], 'syncLanguages': True})
+                self.assertEqual(switched['activeDocId'], r1['docId'])
+                self.assertEqual(switched['languages'], en_langs)
+                self.assertEqual(capture.saved_settings()['web_app_url'], 'https://script.google.com/macros/s/doc-en/exec')
 
 
 if __name__ == '__main__':

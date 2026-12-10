@@ -38,8 +38,13 @@
           </div>
         </div>
         <p id="lang-preview" class="hint"></p>
+        <div id="lang-doc-row" hidden>
+          <label for="lang-doc">Google Doc for this language config</label>
+          <select id="lang-doc"></select>
+        </div>
         <div class="actions">
           <button id="save-languages" type="submit">Save languages</button>
+          <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc for this config</button>
         </div>
         <output id="languages-result"></output>
       </form>
@@ -75,9 +80,17 @@
       <h2 id="google-title">Google Docs</h2>
       <div>
         <p id="google-state" role="status">Checking Google Docs connection…</p>
+        <div id="doc-selector" hidden>
+          <label for="active-doc">Connected Google Doc</label>
+          <select id="active-doc"></select>
+        </div>
         <div class="links">
           <a id="document-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
           <a id="script-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
+        </div>
+        <div id="new-doc-name-row">
+          <label for="doc-name">Document name (suggested by default)</label>
+          <input id="doc-name" type="text" maxlength="120" autocomplete="off">
         </div>
         <div id="auto-setup" hidden>
           <p class="hint">Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before setup.</p>

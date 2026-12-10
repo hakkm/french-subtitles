@@ -1,6 +1,6 @@
 import {googleWebClientId} from './browser-google-config.js';
 import {jsonRequest, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
-import {languageSpec} from './languages.js';
+import {languageSpec, normalizeLanguages} from './languages.js';
 
 const docs = 'https://docs.googleapis.com/v1/documents';
 const scripts = 'https://script.googleapis.com/v1/projects';
@@ -15,28 +15,35 @@ async function usesBrave() {
     (await navigator.brave?.isBrave?.()) === true;
 }
 
+export function docUrl(docId) {
+  return idPattern.test(docId || '') ? `https://docs.google.com/document/d/${docId}/edit` : '';
+}
+
 export async function googleSetupState(deployment) {
   const {[draftKey]: draft} = await chrome.storage.local.get(draftKey);
-  const doc = deployment?.documentId || draft?.documentId;
+  const doc = draft?.documentId || deployment?.documentId;
   const script = draft?.scriptId;
   const blocked = googleSetupConfigured && !googleWebClientId && await usesBrave();
   return {googleSetupAvailable: googleSetupConfigured && !blocked,
     googleSetupError: blocked ? braveMessage : '', googleSetupStarted: Boolean(draft),
     googleSetupNeedsConsent: googleSetupConfigured && !blocked && !draft?.endpoint,
-    document: idPattern.test(doc || '') ? `https://docs.google.com/document/d/${doc}/edit` : '',
+    document: docUrl(doc),
     script: idPattern.test(script || '') ? `https://script.google.com/home/projects/${script}/edit` : ''};
 }
 
-export async function provisionGoogle(connect, accessToken, languages) {
+export async function provisionGoogle(connect, accessToken, languages, customName = '') {
   if (!googleSetupConfigured) throw new Error('This build has no Google OAuth client.');
   if (!googleWebClientId && await usesBrave()) throw new Error(braveMessage);
   if (provisioning) throw new Error('Google setup is already running.');
-  const spec = languageSpec(languages);
   provisioning = true;
   try {
     const local = chrome.storage.local;
     const {[draftKey]: draft = {}} = await local.get(draftKey);
     const save = () => local.set({[draftKey]: draft});
+    const activeLanguages = normalizeLanguages(draft.languages || languages);
+    const spec = languageSpec(activeLanguages);
+    const title = (typeof customName === 'string' && customName.trim().slice(0, 120)) ||
+      (typeof draft.name === 'string' && draft.name.trim()) || spec.docTitle;
     if (!draft.endpoint) {
       if (typeof accessToken !== 'string' || !accessToken) throw new Error('Click Sign in with Google to authorize setup.');
       const request = (method, url, body) => jsonRequest(url, {method,
@@ -44,9 +51,11 @@ export async function provisionGoogle(connect, accessToken, languages) {
         url.startsWith(scripts) ? 'Apps Script setup failed. Check Apps Script API access and try again.'
           : 'Google Docs setup failed. Check the Docs API and try again.');
       if (!draft.documentId) {
-        const result = await request('POST', docs, {title: spec.docTitle});
+        const result = await request('POST', docs, {title});
         if (!idPattern.test(result.documentId || '')) throw new Error('Google did not return a document ID.');
         draft.documentId = result.documentId;
+        draft.name = title;
+        draft.languages = activeLanguages;
         draft.key = [...crypto.getRandomValues(new Uint8Array(32))].map(byte => byte.toString(16).padStart(2, '0')).join('');
         await save();
       }
@@ -97,7 +106,8 @@ export async function provisionGoogle(connect, accessToken, languages) {
     } catch {
       throw new Error('Open the Apps Script editor, run setup() and approve access, then resume Google setup.');
     }
-    await connect({endpoint: draft.endpoint, key: draft.key, documentId: draft.documentId});
+    await connect({endpoint: draft.endpoint, key: draft.key, documentId: draft.documentId,
+      name: draft.name || title, languages: draft.languages || activeLanguages});
     await local.remove(draftKey);
   } finally {
     provisioning = false;

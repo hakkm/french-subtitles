@@ -111,6 +111,13 @@ export function languageSpec(input) {
       language: expl ? (expl.promptName || expl.label) : 'the original language of the expression'
     });
   }
+  const targetSummary = [t1.label, t2?.label].filter(Boolean).join(' + ');
+  const explSummary = resolvedExpl
+    ? (expl ? expl.label : 'source')
+    : '';
+  const suffix = explSummary && explSummary !== targetSummary ? ` (${targetSummary} · ${explSummary})` : ` (${targetSummary})`;
+  const suggestedTitle = isLegacyFrench ? 'Mes expressions françaises'
+    : config.source === 'auto' ? `Scene expressions${suffix}` : `${sourceInfo.label} expressions${suffix}`;
   return {
     config,
     isLegacyFrench,
@@ -120,8 +127,7 @@ export function languageSpec(input) {
     trackLang: byCode.has(config.source) ? config.source : '',
     ocrLang: sourceInfo?.ocr || '',
     sampleText: sourceInfo?.sample || 'Hello.',
-    docTitle: isLegacyFrench ? 'Mes expressions françaises'
-      : config.source === 'auto' ? 'Saved scene expressions' : `${sourceInfo.label} expressions`,
+    docTitle: suggestedTitle,
     expressionHeader,
     expressionRtl: Boolean(sourceInfo?.rtl),
     details,

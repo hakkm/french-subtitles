@@ -132,6 +132,13 @@ def language_spec(value=None):
             'kind': 'explanation',
             'language': (expl.get('prompt_name') or expl['label']) if expl else 'the original language of the expression',
         })
+    target_summary = ' + '.join(item['label'] for item in (t1, t2) if item)
+    expl_summary = (expl['label'] if expl else 'source') if resolved_expl else ''
+    suffix = f' ({target_summary} · {expl_summary})' if expl_summary and expl_summary != target_summary else f' ({target_summary})'
+    suggested_title = (
+        'Mes expressions françaises' if is_legacy_french
+        else (f'Scene expressions{suffix}' if config['source'] == 'auto' else f"{source_info['label']} expressions{suffix}")
+    )
     return {
         'config': config,
         'is_legacy_french': is_legacy_french,
@@ -140,10 +147,7 @@ def language_spec(value=None):
         'source_locale': config['source'] if config['source'] in _BY_CODE else '',
         'ocr_lang': source_info['ocr'] if source_info else '',
         'sample_text': source_info['sample'] if source_info else 'Hello.',
-        'doc_title': (
-            'Mes expressions françaises' if is_legacy_french
-            else ('Saved scene expressions' if config['source'] == 'auto' else f"{source_info['label']} expressions")
-        ),
+        'doc_title': suggested_title,
         'expression_header': expression_header,
         'expression_rtl': bool(source_info['rtl']) if source_info else False,
         'details': details,

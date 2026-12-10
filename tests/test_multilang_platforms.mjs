@@ -156,7 +156,8 @@ try {
       body: JSON.stringify({candidates: [{content: {parts: [{text: JSON.stringify(reply)}]}}]})});
   });
 
-  await context.route('https://script.google.com/macros/s/test-multilang/exec', async route => {
+  await context.route('https://script.google.com/macros/s/*/exec', async route => {
+    const endpoint = route.request().url();
     if (route.request().method() === 'GET') {
       await route.fulfill({status: 200, contentType: 'application/json',
         body: JSON.stringify({ok: true, service: 'french-text-capture', schema_version: 2,
@@ -169,7 +170,7 @@ try {
         body: JSON.stringify({ok: true, schema_version: 2, layout_version: receiverLayout})});
       return;
     }
-    receiverPosts.push(body);
+    receiverPosts.push({...body, _endpoint: endpoint});
     await route.fulfill({status: 200, contentType: 'application/json',
       body: JSON.stringify({ok: true, duplicate: false, schema_version: 2, layout_version: receiverLayout})});
   });
@@ -185,6 +186,7 @@ try {
   const preview = await options.textContent('#lang-preview');
   assert(preview.includes('English expression | الترجمة العربية | Explanation in English'), preview);
   assert(preview.includes('Local OCR (English)'), preview);
+  assert.equal(await options.inputValue('#doc-name'), 'English expressions (Arabic · English)');
   await options.click('#save-languages');
   await options.waitForFunction(() => document.getElementById('languages-result').textContent.includes('saved'));
 
@@ -251,18 +253,26 @@ try {
   assert(ocrEnPost.expression.toLowerCase().includes('better late'), ocrEnPost.expression);
   assert.equal(geminiCalls[beforeOcrCalls].hasImage, false, 'English burned-in subtitle should use bundled eng OCR');
 
-  // 6. Switch to Spanish -> English only (1 detail column, no explanation)
+  // 6. Switch to Spanish -> English only (1 detail column, no explanation) and connect a SECOND Doc!
   await options.selectOption('#lang-source', 'es');
   await options.selectOption('#lang-target1', 'en');
   await options.selectOption('#lang-target2', '');
   await options.selectOption('#lang-explanation', '');
+  assert.equal(await options.inputValue('#doc-name'), 'Spanish expressions (English)');
   await options.click('#save-languages');
   await options.waitForFunction(() => document.getElementById('lang-preview').textContent.includes('AI vision directly'));
 
-  // 7. Netflix caption overlay capture (Spanish -> English, 1 detail column)
+  // Connect a second Google Doc for Spanish -> English and verify dropdown lists both Docs
+  await options.fill('#deployment', 'https://script.google.com/macros/s/test-spanish/exec');
+  await options.fill('#write-token', 's'.repeat(40));
+  await options.click('#google-form button[type="submit"]');
+  await options.waitForFunction(() => document.getElementById('active-doc').options.length === 2);
+
+  // 7. Netflix caption overlay capture (Spanish -> English, 1 detail column -> routed to Spanish Doc!)
   const nfPost = await capturePage('/netflix');
   assert.equal(nfPost.expression, '¡Mucho gusto!');
   assert.equal(nfPost.details.length, 1);
+  assert.equal(nfPost._endpoint, 'https://script.google.com/macros/s/test-spanish/exec');
   assert.deepEqual(nfPost.headers, ['Spanish expression', 'English translation']);
   assert.deepEqual(nfPost.column_rtl, [false, false]);
 
@@ -273,7 +283,14 @@ try {
   assert.equal(esVisionPost.expression, 'Más vale tarde que nunca');
   assert.equal(esVisionPost.details.length, 1);
 
-  console.log(`${browserLabel}: multi-language (1/2-col), YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and non-bundled vision fallback passed.`);
+  // 9. Switch back to the first English Doc via the dropdown and verify languages sync back
+  const firstDocValue = await options.evaluate(() => document.getElementById('active-doc').options[0].value);
+  await options.selectOption('#active-doc', firstDocValue);
+  await options.waitForFunction(() => document.getElementById('lang-source').value === 'en');
+  const ytAgain = await capturePage('/youtube');
+  assert.equal(ytAgain._endpoint, 'https://script.google.com/macros/s/test-multilang/exec');
+
+  console.log(`${browserLabel}: multi-language (1/2-col), multi-Doc dropdown switching, YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and non-bundled vision fallback passed.`);
 } finally {
   await context.close();
   server.close();
