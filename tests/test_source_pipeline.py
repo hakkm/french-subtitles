@@ -74,7 +74,8 @@ class Pipeline(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as directory, patch.object(c, 'ROOT', Path(directory)), \
                 patch.object(c, 'load_config', return_value=CONFIG), patch.object(c, 'capture_source', snapshot), \
-                patch.object(c, 'notify'), patch.object(c.subprocess, 'run', side_effect=execute), \
+                patch.object(c, 'notify'), patch.object(c.shutil, 'which', return_value=sys.executable), \
+                patch.object(c.subprocess, 'run', side_effect=execute), \
                 patch.object(c.urllib.request, 'urlopen', side_effect=upload):
             c.run(SimpleNamespace(retry=False, image=None, crop_top=0))
             self.assertEqual(events, ['source', 'screenshot', 'translation', 'check receiver', 'upload'])
