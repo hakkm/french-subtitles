@@ -1,27 +1,46 @@
 {
   "manifest_version": 3,
-  "name": "Video Timestamp and Notes Bridge",
+  "name": "French Scene Capture and Video Timestamp",
   "version": "1.0.0",
-  "description": "Open videos at a timestamp and control YouTube playback from Timestamp Notes.",
-  "minimum_chrome_version": "106",
-  "permissions": ["scripting", "webNavigation", "tabs", "storage"],
-  "host_permissions": ["*://*/*"],
-  "background": { "service_worker": "background.js", "type": "module" },
+  "description": "Capture French scene text and reopen saved video moments.",
+  "minimum_chrome_version": "109",
+  "permissions": [
+    "scripting",
+    "webNavigation",
+    "tabs",
+    "storage",
+    "nativeMessaging",
+    "offscreen",
+    "activeTab"
+  ],
+  "host_permissions": [
+    "*://*/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
   "content_scripts": [
     {
-      "matches": ["*://*/*"],
-      "js": ["timestamp-content.js"]
-    },
-    {
-      "matches": ["https://www.youtube.com/*", "https://youtu.be/*"],
-      "js": ["content-script.js"],
-      "run_at": "document_idle"
+      "matches": [
+        "*://*/*"
+      ],
+      "js": [
+        "timestamp-content.js"
+      ]
     }
   ],
   "commands": {
-    "toggle-youtube-fullscreen": {
-      "description": "Toggle fullscreen for the active YouTube video"
+    "capture-video": {
+      "description": "Capture the current video subtitle or frame"
     }
   },
-  "options_page": "options.html"
+  "options_page": "options.html",
+  "action": {
+    "default_title": "Capture French scene text"
+  },
+  "content_security_policy": {
+    "extension_pages": "script-src 'self' 'wasm-unsafe-eval'; object-src 'self'"
+  },
+  "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAtCtgahzKml6xazQOg3TXfJACrLnvqnM+bwexqECzX7ve8NQNom3yse48B9cw07+vTIyif3idpoQlnge9ATaVFFVlpWLyqJgE8gYJ/VmUP8ZOWe5L65XHHaJ0XoRFy/UY//36os4EV1fjyj+FTGOqaun+Qq48BL6iEVEflYwD0thjTIGqGKzJMV5GnYDxBxGHwe+YAcpdSXAiMsbZfsBHmWTqHo/YgUVv+16D+hnf2D/o1yHRBKSLLcSYoZ7R7PUjeSjPambFBLchacWDdiZJwNF2PBVpXNJpidPJiQvltyx9KLxmMyL8Fcy45/S2acY7edZOc5PDvhH+r3nXmHrFOQIDAQAB"
 }

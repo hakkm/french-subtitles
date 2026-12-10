@@ -13,3 +13,17 @@ expressions.json
 *.jpg
 *.jpeg
 *.webp
+
+node_modules/
+extension/vendor/
+build/
+dist/
+/desktop/
+/french-scene-capture-browser/
+/french-scene-capture-browser-google/
+*.spec
+
+google-oauth.json
+google-setup.json
+upload-status.json
+.retry-upload

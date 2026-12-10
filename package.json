@@ -1,0 +1,15 @@
+{
+  "name": "french-scene-capture",
+  "private": true,
+  "scripts": {
+    "build:extension": "node tools/build-extension.mjs",
+    "build:browser": "node tools/build-browser-only.mjs"
+  },
+  "dependencies": {
+    "@tesseract.js-data/fra": "1.0.0",
+    "tesseract.js": "6.0.1"
+  },
+  "devDependencies": {
+    "playwright": "^1.65.2"
+  }
+}

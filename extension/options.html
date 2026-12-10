@@ -1,3 +1,89 @@
 <!doctype html>
-<html><head><meta charset="utf-8"><title>Timestamp Notes Bridge</title><style>body{font:14px system-ui;margin:2rem;max-width:44rem}label{display:block;margin-top:1rem}input{box-sizing:border-box;width:100%;padding:.5rem}button{margin-top:1rem;padding:.5rem 1rem}</style></head>
-<body><h1>Timestamp Notes Browser Bridge</h1><p>Copy the endpoint and token from Timestamp Notes settings. The extension connects only to localhost.</p><label>Bridge endpoint<input id="endpoint" type="url"></label><label>Bridge token<input id="token" type="password"></label><button id="save">Save</button><span id="status"></span><script src="options.js"></script></body></html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>French Scene Capture settings</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <header class="page-header">
+    <h1>French Scene Capture</h1>
+    <p id="companion" class="connection" role="status">Checking the desktop companion…</p>
+  </header>
+  <main>
+    <section class="setting" aria-labelledby="provider-title">
+      <h2 id="provider-title">AI provider</h2>
+      <form id="provider-form">
+        <div id="provider-choice">
+          <label for="provider">Provider</label>
+          <select id="provider"><option value="codex">Codex CLI</option><option value="gemini">Gemini API</option></select>
+        </div>
+        <p id="codex-help" class="hint">Sign in with <code>codex login</code> if you haven’t already.</p>
+        <div id="gemini-help" hidden>
+          <p id="gemini-state" class="hint" role="status"></p>
+          <div id="gemini-key-entry">
+            <label for="gemini-key">Gemini API key</label>
+            <input id="gemini-key" type="password" autocomplete="off" spellcheck="false">
+            <div class="links">
+              <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Get a key in Google AI Studio</a>
+              <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini API terms</a>
+            </div>
+          </div>
+        </div>
+        <div class="actions">
+          <button id="connect-provider" type="submit">Connect provider</button>
+          <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
+          <button id="cancel-gemini-key" class="secondary" type="button" hidden>Cancel</button>
+        </div>
+        <output id="provider-result"></output>
+      </form>
+    </section>
+    <section class="setting" aria-labelledby="google-title">
+      <h2 id="google-title">Google Docs</h2>
+      <div>
+        <p id="google-state" role="status">Checking Google Docs connection…</p>
+        <div class="links">
+          <a id="document-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
+          <a id="script-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
+        </div>
+        <div id="auto-setup" hidden>
+          <p class="hint">Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before setup.</p>
+          <button id="provision" type="button">Create Google Doc and deploy script</button>
+        </div>
+        <details id="google-deployment">
+          <summary>Connect an existing deployment</summary>
+          <form id="google-form">
+            <label for="deployment">Deployment URL</label>
+            <input id="deployment" type="url" required>
+            <label for="write-token">Write token</label>
+            <input id="write-token" type="password" autocomplete="off" required>
+            <button type="submit">Connect deployment</button>
+          </form>
+        </details>
+        <output id="google-result"></output>
+      </div>
+    </section>
+    <section class="setting" aria-labelledby="capture-title">
+      <h2 id="capture-title">Capture queue</h2>
+      <div>
+        <p class="hint">Open a video and click the extension’s toolbar button to capture the current subtitle or frame.</p>
+        <dl id="queue" class="queue" aria-label="Capture queue counts" hidden>
+          <div><dt>Queued</dt><dd id="queued-count"></dd></div>
+          <div><dt>Processing</dt><dd id="processing-count"></dd></div>
+          <div><dt>Awaiting upload</dt><dd id="pending-count"></dd></div>
+          <div><dt>Failed</dt><dd id="failed-count"></dd></div>
+        </dl>
+        <p id="capture-result" class="feedback" role="status"></p>
+        <p id="queue-status" class="feedback" role="status"></p>
+        <div class="actions">
+          <button id="refresh" class="secondary" type="button">Refresh status</button>
+          <button id="retry" class="secondary" type="button">Retry queued work</button>
+        </div>
+        <output id="queue-result"></output>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="setup-options.js"></script>
+</body>
+</html>

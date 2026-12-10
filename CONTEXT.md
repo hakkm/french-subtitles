@@ -2,31 +2,56 @@
 
 ## Purpose
 
-French scene-text capture helps language learners collect expressions while watching films and shows. Press a KDE shortcut when a subtitle, sign, letter, or phone message is visible. The app extracts the original French, translates it into Arabic and English, and explains it in French. The saved entry includes the video link, playback time, and captured title when available so the learner can revisit the scene.
+French scene-text capture helps language learners collect expressions while watching films and shows. Use the browser extension or the KDE shortcut when a subtitle, sign, letter, or phone message is visible. The app extracts the original French, translates it into Arabic and English, and explains it in French. The saved entry includes the video link, playback time, and captured title when available so the learner can revisit the scene.
 
-## How it works today
+## Existing KDE and Google Docs workflow
 
 - The KDE launcher runs `capture`. The Python client records browser playback metadata through KDE Plasma Integration, captures the current monitor with Spectacle, and queues the image locally. It uses the user's signed-in Codex CLI for text extraction and translation.
 - The client keeps translated entries locally until the Google Apps Script receiver confirms the save. It checks for schema 2 and layout 6 or newer before posting. `capture --retry` retries failed work with the original capture and source metadata.
 - The receiver writes to the user's own Google Doc. The French expression sits on the left. Arabic, English, and French explanation sit on the right above a merged source footer. The receiver uses the Advanced Docs service to merge the footer and can migrate legacy four- and five-column tables.
-- The optional Chromium extension opens timestamp links in Chrome or Brave and provides a localhost bridge for Timestamp Notes in Obsidian. The separate `retrouver-expression` skill searches the expression collection by meaning and caches the export locally. The skill's current export method requires link-view access. The capture app can write to a private document.
+- The Chromium extension opens timestamp links in Chrome or Brave. The separate `retrouver-expression` skill searches the expression collection by meaning and caches the export locally. The skill's current export method requires link-view access. The capture app can write to a private document.
 
 See [architecture and data flow](ARCHITECTURE.md), [setup and test commands](README.md), and the [browser extension guide](extension/README.md).
 
-## Distribution goal
+## Cross-platform beta implementation
 
-The first release is for Linux users on KDE Plasma. Each user signs in with their own Codex account and connects their own Google Doc. The workflow uses each user's local queue and Apps Script deployment. Screenshots are sent to Codex for analysis, and translated text and source metadata are sent to Google Docs. Tokens, screenshots, queued entries, document identifiers, and expression caches belong in the user's own configuration or storage.
+The first beta targets Chrome and Brave with a desktop companion on Linux, Windows, and macOS. The browser reads active subtitle cues, captures a video frame when cues are unavailable, and can crop a visible-tab screenshot when direct extraction is blocked and the player bounds are known. Bundled French OCR runs locally. Clear results use text translation and ambiguous images go to the selected vision provider. The existing KDE launcher and Google Docs layout are preserved.
 
-The source is available in GitHub, but setup still requires manually configuring Apps Script, creating a deployment, entering a token, and wiring the desktop shortcut. The current checkout is a working source distribution. An installer and first-run experience for new users remain to be built.
+Options guide the user through the companion, local Codex or Gemini API authentication, Google Docs setup, and a test capture. The Apps Script provisioning flow needs a configured Google Cloud Desktop OAuth client. It persists completed setup steps and can resume after any owner authorization required by Google. Existing compatible deployments can be connected in options. Upload retry keeps the capture ID, and the updated receiver records IDs as document named ranges.
 
-## First external beta
+Local verification covers Chromium caption capture, local OCR from a frame and cropped tab, image fallback, reopening a video at a timestamp, real Codex and Gemini text/image responses, receiver behavior with test doubles, and registration and messaging from a Linux packaged native host. Pending verification includes a real Apps Script deployment and save with a staging OAuth client and Google account, and clean Windows and macOS installs. The CI matrix configures native package builds for each OS.
 
-1. Package the KDE launcher and client. Keep configuration and queued captures in per-user directories so upgrades preserve them.
-2. Add guided setup that checks desktop dependencies and Codex sign-in, walks the user through connecting their own Google Doc, and verifies the receiver before the first capture.
-3. Make queued and failed work visible. Add worker recovery, retry temporary upload failures, and use the existing capture ID to recognize retried uploads after a lost response.
-4. Run the local suites in CI and verify the full workflow against a staging Google Doc. Test from a clean KDE install with a new user's own accounts, including offline capture, restart, retry, and upgrade.
+## Linux beta installation and Google setup verification — 2026-12-09
 
-The beta is ready when a new KDE user can install the app, connect their own Google Doc without editing source files, save a real scene with its timestamp, and recover a failed upload from the local queue.
+Rebuilt the Linux x86-64 companion and Chromium extension archives in `dist/`. Unpacked both into a temporary directory, registered the companion, and opened the extension in a fresh Brave profile. The companion verified the existing ChatGPT sign-in through the Codex CLI. A real Codex translation of a synthetic caption produced all four fields and the original source title and timestamp. A local HTTPS receiver confirmed the compatibility GET preceded the upload POST, and the extension reported the capture saved. The Chromium capture suite, 34 Python tests, and JavaScript receiver suite also passed.
+
+An installed companion now detects a Google Cloud Desktop OAuth client added to its data folder. Refreshing the extension options picks up the file without a reinstall. Verified detection with a dummy client in the fresh Brave profile. The public GitHub repository has no registered workflow for the local implementation. The CI definition now checks Windows registry entries and macOS manifests on their respective runners. Windows and macOS package builds and clean browser installs remain unverified.
+
+Live Google setup succeeded after the owner authorized the new Apps Script. The provisioned endpoint initially returned HTTP 403, then passed the read-only layout 6 check and the connection check after authorization. The installed companion completed the connection and retried two queued captures. The receiver confirmed both saves and the upload queue reached zero. The document layout was not inspected visually, and replay of a confirmed capture ID against this deployment remains unverified.
+
+The reported missing Python library came from launching the intermediate executable in `build/desktop`. Confirmed the full runtime is present in `dist/desktop` and the Linux archive. Both copies registered successfully in temporary browser configuration directories. The README now points local builds to `dist/desktop` and explains how to keep the bundled runtime beside the executable.
+
+The extension options group provider setup, Google Docs, and capture queue status into three sections. The queue shows counts separately from the current message, and the Linux notification distinguishes processing failures from save failures. The Gemini provider form leaves key format verification to Google after checking that the credential can be sent safely in an HTTP header. The user confirmed Gemini connected after refreshing. A retained Gemini capture was retried with the current provider, the live receiver confirmed the save, and both the failed and pending queues reached zero.
+
+Verified 35 Python tests, the JavaScript receiver suite, the Chromium capture suite, and the packaged Linux companion registration. Rendered the options page at three viewport widths in light and dark modes and exercised provider validation, Google setup and connection states, queue retry, keyboard focus, and bridge settings with simulated responses.
+
+## Browser Edition
+
+The Gemini-only Chromium package omits native messaging. It captures and runs OCR in the extension, calls Gemini from the service worker, and retains queued work in the browser profile. It connects to an existing Apps Script deployment and checks its layout before writes. Desktop OAuth provisioning and Codex subscription login are available through the desktop edition. The options page in both editions shows whether Gemini is connected and can replace a saved key after Gemini validates the new one.
+
+The browser build can enable Google Chrome consent using a Google Cloud Chrome Extension OAuth client registered to its stable extension ID. Automated Chromium tests simulate consent, Doc and bound script creation, the Advanced Docs manifest, an inaccessible deployment, and resuming setup through a layout GET before the authenticated connection check. After the maintainer supplied the client ID, built a separate Google-enabled ZIP and verified that Google Chrome loads it at the registered extension ID and displays **Sign in with Google**. Brave's alternate Chrome Identity flow sends `response_type=token` and Google rejected the user's authorization request with `unsupported_response_type`. The Browser Edition now shows Chrome instructions in Brave and leaves the existing-deployment connection available. Live consent in Chrome requires a signed-in Google profile and remains unverified.
+
+Verified in Linux Chromium with a simulated receiver that an old layout blocks POST, an interrupted upload retains the original capture ID, and a retry sends all four fields and the timestamped source link. Verified connected-key status across an options reload and that a rejected replacement leaves the working key in place. In a clean Linux Brave profile, the browser-only package passed a live Gemini test translation and the Google receiver's authenticated connection check. A new live capture write from this package and testing on a Windows VM remain pending.
+
+Both extension packages now omit the Obsidian Timestamp Notes bridge, its settings, its localhost connection, and the bridge-specific YouTube fullscreen command. The standalone Obsidian integration is outside these packages. Rebuilt both extension archives and verified the removed files are absent. Both Chromium suites passed, including capture and timestamp reopening.
+
+After Chrome also failed during live sign-in, the consent request was moved to the options button click and now reports specific OAuth errors when available. Google Cloud listed the original client as Desktop. The cross-browser build uses the maintainer's Web application OAuth client and the stable extension's `chromiumapp.org` redirect. Google accepted that registration and redirected a direct authorization request to sign-in. Verified that clicking **Sign in with Google** in the packaged options opens Google's live account sign-in page in isolated Brave and Chrome profiles. State validation, Apps Script provisioning, and resume also passed with simulated Google responses in Chromium and Brave. Live account consent, provisioning, and capture save from the cross-browser package remain unverified.
+
+The Browser Edition ZIPs now place `manifest.json` and its assets directly at the archive root. The prior ZIPs included a same-named folder, which could produce a double nesting when Windows Extract All created its own destination folder. Verified both archives extract a valid manifest, service worker, and options page at the selected root.
+
+On 2026-12-10, installed the supplied Windows 11 IoT Enterprise LTSC ISO in a local Docker/KVM VM. Windows extracted the flat Browser Edition ZIP and read the manifest at the extraction root. The ISO's Edge 122 did not finish the automated load test. After installing Microsoft's current Edge 158.0.4370.61 in the guest, the Windows smoke test loaded the extension without a desktop companion, displayed **Sign in with Google**, and reached Google's live account sign-in page. The VM was left running with the extension options open, and a copy of the ZIP is available through its local file share. The user completed Google consent and connected the document in Edge. The first capture briefly remained queued with a Gemini availability message. The user confirmed it worked, and the VM options showed **Last capture saved to Google Docs** with all queue counters at zero. The document itself was not inspected.
+
+The user subsequently confirmed the Browser Edition works in both Edge and Chrome. See [PROJECT_STATUS.md](PROJECT_STATUS.md) for the current release status.
 
 ## Historical implementation notes
 

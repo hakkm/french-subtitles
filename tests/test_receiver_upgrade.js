@@ -68,7 +68,7 @@ class Table {
 }
 function environment(values) {
   const tables = values ? [new Table(values)] : [], properties = {WRITE_TOKEN: 'test-only'};
-  const env = {tables, properties, saves: 0, failSave: false};
+  const env = {tables, properties, saves: 0, failSave: false, named: new Map()};
   const body = {
     margins: {top: 72, bottom: 72, left: 72, right: 72}, getTables: () => tables,
     appendTable(values) { const table = new Table(values); tables.push(table); return table; },
@@ -80,7 +80,11 @@ function environment(values) {
     PropertiesService: {getScriptProperties: () => ({getProperty: key => properties[key] || null, setProperty: (key, value) => { properties[key] = value; }})},
     LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
     DocumentApp: {ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'}, VerticalAlignment: {TOP: 'TOP'}, HorizontalAlignment: {LEFT: 'LEFT', RIGHT: 'RIGHT'},
-      openById: () => ({getBody: () => body, saveAndClose() { if (env.failSave) throw new Error('Simulated save failure'); env.saves++; }})},
+      openById: () => ({getBody: () => body,
+        getNamedRanges: name => env.named.has(name) ? [env.named.get(name)] : [],
+        newRange: () => ({addElement: element => ({build: () => element})}),
+        addNamedRange: (name, range) => env.named.set(name, range),
+        saveAndClose() { if (env.failSave) throw new Error('Simulated save failure'); env.saves++; }})},
     Docs: {Documents: {
       get() {
         let next = 1; env.docsTables = new Map(); env.docsParagraphs = new Map();
@@ -166,7 +170,7 @@ assert.equal(health.service, 'french-text-capture');
 assert.equal(health.schema_version, 2); assert.equal(health.layout_version, 6);
 assert.equal(env.saves, 0, 'Version checks must not save or mutate the document');
 assert.equal(oldRow.getNumCells(), 5);
-assert.deepEqual(Object.keys(health).sort(), ['layout_version', 'message', 'ok', 'schema_version', 'service']);
+assert.deepEqual(Object.keys(health).sort(), ['connection_check', 'layout_version', 'message', 'ok', 'schema_version', 'service']);
 assert.equal(env.send({...payload, token: 'invalid'}).ok, false);
 assert.equal(oldRow.getNumCells(), 5);
 assert.equal(env.send({...payload, english: ''}).ok, false);
@@ -290,3 +294,14 @@ for (let index = 0; index < brokenTable.getNumRows(); index++) {
 broken.ctx.formatDocument();
 assert.equal(broken.spacerStyles, spacerWrites, 'Already compact spacers are not restyled');
 console.log('Nested-table spacer paragraphs shrunk to 1pt through the Docs API, idempotently.');
+
+const retry = environment(null);
+const captureId = '4'.repeat(32);
+assert.equal(retry.send({check_connection: true, token: 'invalid'}).ok, false);
+assert.equal(retry.send({check_connection: true, token: 'test-only'}).ok, true);
+assert.equal(retry.saves, 0);
+assert.equal(retry.send({...payload, capture_id: captureId}).duplicate, false);
+assert.equal(retry.send({...payload, capture_id: captureId, expression: 'Changed after sending'}).duplicate, true);
+assert.equal(retry.tables[0].getNumRows(), 2);
+assert.equal(retry.named.size, 1);
+console.log('Read-only connection test and capture-ID retry verified.');

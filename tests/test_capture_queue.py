@@ -1,6 +1,7 @@
 """Local CAP-001 proof; never contacts AI or Google."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -55,8 +56,9 @@ class QueueTests(unittest.TestCase):
             self.assertTrue(thread.is_alive())
             self.assertEqual(len({m['id'] for _,m in [first]+jobs}), 5)
             for job,_ in jobs:
-                self.assertEqual(job.stat().st_mode & 0o777, 0o700)
-                self.assertEqual((job/'screen.png').stat().st_mode & 0o777, 0o600)
+                if os.name != 'nt':
+                    self.assertEqual(job.stat().st_mode & 0o777, 0o700)
+                    self.assertEqual((job/'screen.png').stat().st_mode & 0o777, 0o600)
             release.set()
             thread.join()
 
@@ -90,7 +92,7 @@ class QueueTests(unittest.TestCase):
             def execute(command, **kwargs):
                 result = job/'result.json'
                 result.write_text(payload if isinstance(payload,str) else json.dumps(payload))
-                self.assertIn('anywhere', command[-1])
+                self.assertIn('anywhere', kwargs['input'].decode())
                 return SimpleNamespace(returncode=0)
             with patch.object(c.subprocess, 'run', side_effect=execute):
                 if isinstance(payload,str) or 'arabic' not in payload or (payload['found'] and not payload['arabic']):

@@ -1,5 +1,6 @@
 // Set YOUR_DOCUMENT_ID to the ID of your Google Doc before deploying.
 const DOCUMENT_ID = 'YOUR_DOCUMENT_ID';
+const PROVISIONED_WRITE_TOKEN = '';
 const HEADERS = ['Expression française', 'الترجمة العربية', 'English translation', 'Explication en français'];
 const LAYOUT_VERSION = '6';
 const LAYOUT_PROPERTY = 'TABLE_LAYOUT_VERSION_' + DOCUMENT_ID;
@@ -7,7 +8,7 @@ const LAYOUT_PROPERTY = 'TABLE_LAYOUT_VERSION_' + DOCUMENT_ID;
 function setup() {
   const properties = PropertiesService.getScriptProperties();
   if (!properties.getProperty('WRITE_TOKEN')) {
-    properties.setProperty('WRITE_TOKEN', Utilities.getUuid() + Utilities.getUuid());
+    properties.setProperty('WRITE_TOKEN', PROVISIONED_WRITE_TOKEN || Utilities.getUuid() + Utilities.getUuid());
   }
   console.log('Copy WRITE_TOKEN from Project Settings > Script properties to config.json.');
 }
@@ -15,7 +16,7 @@ function setup() {
 function doGet() {
   // Read-only version check; never open or modify the document for this request.
   return reply_({ok: true, service: 'french-text-capture', schema_version: 2,
-    layout_version: Number(LAYOUT_VERSION), message: 'Use POST to save. No document content is exposed.'});
+    layout_version: Number(LAYOUT_VERSION), connection_check: true, message: 'Use POST to save. No document content is exposed.'});
 }
 
 function doPost(e) {
@@ -23,8 +24,16 @@ function doPost(e) {
   try { payload = JSON.parse(e.postData.contents); }
   catch (_) { return reply_({ok: false, error: 'Invalid JSON'}); }
   const properties = PropertiesService.getScriptProperties();
-  const expected = properties.getProperty('WRITE_TOKEN');
+  const expected = properties.getProperty('WRITE_TOKEN') || PROVISIONED_WRITE_TOKEN;
   if (!expected || payload.token !== expected) return reply_({ok: false, error: 'Unauthorized'});
+  if (payload.check_connection === true) {
+    try {
+      Docs.Documents.get(DOCUMENT_ID, {fields: 'documentId'});
+      return reply_({ok: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
+    } catch (error) {
+      return reply_({ok: false, error: String(error)});
+    }
+  }
   const keys = ['expression', 'arabic', 'english', 'explanation'];
   if (!keys.every(k => typeof payload[k] === 'string' && payload[k].trim() && payload[k].length <= 6000)) {
     return reply_({ok: false, error: 'Four nonempty text fields are required'});
@@ -33,6 +42,13 @@ function doPost(e) {
   if (!lock.tryLock(20000)) return reply_({ok: false, error: 'Busy; retry later'});
   try {
     const doc = DocumentApp.openById(DOCUMENT_ID);
+    const capture = typeof payload.capture_id === 'string' && /^[a-f0-9]{32}$/.test(payload.capture_id)
+      ? 'FrenchCapture_' + payload.capture_id : '';
+    if (capture && doc.getNamedRanges(capture).length) {
+      doc.saveAndClose();
+      finishFooters_();
+      return reply_({ok: true, duplicate: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
+    }
     const body = doc.getBody();
     let table = findTable_(body);
     let needsLayout = properties.getProperty(LAYOUT_PROPERTY) !== LAYOUT_VERSION;
@@ -51,6 +67,7 @@ function doPost(e) {
       const oldKey = sourceKey_(sourceCell);
       if (oldKey && oldKey !== source.key && source.has_data) continue;
       if (source.has_data) writeSource_(sourceCell, source);
+      if (capture) rememberCapture_(doc, table.getCell(index, 0), capture);
       doc.saveAndClose();
       finishFooters_();
       if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
@@ -60,14 +77,26 @@ function doPost(e) {
     row.appendTableCell(payload.expression.trim());
     createDetails_(row.appendTableCell(''), keys.slice(1).map(k => payload[k].trim()), source);
     formatGroup_(row, table.getNumRows() - 1, usableWidth_(body));
+    if (capture) rememberCapture_(doc, row.getCell(0), capture);
     doc.saveAndClose();
     finishFooters_();
     if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
     return reply_({ok: true, duplicate: false, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
   } catch (error) {
-    return reply_({ok: false, error: String(error)});
+    const message = String(error);
+    return reply_({ok: false, error: message,
+      retryable: /rate limit|temporar|timed? ?out|service invoked too many times|internal error/i.test(message)});
   } finally {
     lock.releaseLock();
+  }
+}
+
+function rememberCapture_(doc, cell, name) {
+  for (let i = 0; i < cell.getNumChildren(); i++) {
+    const child = cell.getChild(i);
+    if (child.getType() !== DocumentApp.ElementType.PARAGRAPH || !child.asParagraph().getText()) continue;
+    doc.addNamedRange(name, doc.newRange().addElement(child.asParagraph()).build());
+    return;
   }
 }
 

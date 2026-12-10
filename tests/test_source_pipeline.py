@@ -8,10 +8,13 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'upgrade'))
-spec = importlib.util.spec_from_file_location('capture_v2', Path(__file__).resolve().parents[1] / 'upgrade/capture.py')
-c = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(c)
+if sys.platform == 'win32':
+    import capture as c
+else:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'upgrade'))
+    spec = importlib.util.spec_from_file_location('capture_v2', Path(__file__).resolve().parents[1] / 'upgrade/capture.py')
+    c = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(c)
 HEALTH = {'ok': True, 'service': 'french-text-capture', 'schema_version': 2, 'layout_version': 6}
 SAVED = {'ok': True, 'schema_version': 2, 'layout_version': 6}
 CONFIG = {'web_app_url': 'https://example.test', 'write_token': 'test'}
@@ -40,6 +43,7 @@ def queued_row(directory):
 
 
 class Pipeline(unittest.TestCase):
+    @unittest.skipIf(sys.platform == 'win32', 'The historical KDE client uses POSIX flock.')
     def test_records_source_before_screenshot_and_translation(self):
         from PIL import Image
         events = []
