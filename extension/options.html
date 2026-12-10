@@ -13,41 +13,61 @@
   </header>
   <main>
     <section class="setting" aria-labelledby="languages-title">
-      <h2 id="languages-title">Languages</h2>
-      <form id="languages-form">
-        <div class="lang-grid">
-          <div>
-            <label for="lang-source">Source language (X)</label>
-            <select id="lang-source"></select>
-            <input id="lang-source-custom" class="custom-lang" type="text" placeholder="e.g. Swedish" maxlength="40" hidden>
-          </div>
-          <div>
-            <label for="lang-target1">Primary translation (Y)</label>
-            <select id="lang-target1"></select>
-            <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="e.g. Arabic" maxlength="40" hidden>
-          </div>
-          <div>
-            <label for="lang-target2">Second translation (Z, optional)</label>
-            <select id="lang-target2"></select>
-            <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
-          </div>
-          <div>
-            <label for="lang-explanation">Explanation (optional)</label>
-            <select id="lang-explanation"></select>
-            <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
-          </div>
+      <h2 id="languages-title">Languages &amp; Docs</h2>
+      <div>
+        <div class="config-table-wrap">
+          <table id="configs-table" class="config-table" aria-label="Saved language configurations and Google Docs">
+            <thead>
+              <tr>
+                <th>Status</th>
+                <th>Language config</th>
+                <th>Google Doc</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="configs-body"></tbody>
+          </table>
         </div>
-        <p id="lang-preview" class="hint"></p>
-        <div id="lang-doc-row" hidden>
-          <label for="lang-doc">Google Doc for this language config</label>
-          <select id="lang-doc"></select>
-        </div>
-        <div class="actions">
-          <button id="save-languages" type="submit">Save languages</button>
-          <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc for this config</button>
-        </div>
-        <output id="languages-result"></output>
-      </form>
+        <form id="languages-form">
+          <div class="editor-head">
+            <strong id="config-editor-title">Edit active configuration</strong>
+            <button id="new-config-btn" class="secondary" type="button">+ New language config</button>
+          </div>
+          <div class="lang-grid">
+            <div>
+              <label for="lang-source">Source language (X)</label>
+              <select id="lang-source"></select>
+              <input id="lang-source-custom" class="custom-lang" type="text" placeholder="e.g. Swedish" maxlength="40" hidden>
+            </div>
+            <div>
+              <label for="lang-target1">Primary translation (Y)</label>
+              <select id="lang-target1"></select>
+              <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="e.g. Arabic" maxlength="40" hidden>
+            </div>
+            <div>
+              <label for="lang-target2">Second translation (Z, optional)</label>
+              <select id="lang-target2"></select>
+              <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
+            </div>
+            <div>
+              <label for="lang-explanation">Explanation (optional)</label>
+              <select id="lang-explanation"></select>
+              <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="e.g. English" maxlength="40" hidden>
+            </div>
+          </div>
+          <p id="lang-preview" class="hint"></p>
+          <div id="lang-doc-row" hidden>
+            <label for="lang-doc">Save to existing Google Doc</label>
+            <select id="lang-doc"></select>
+          </div>
+          <div class="actions">
+            <button id="save-languages" type="submit">Save config</button>
+            <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc for this config</button>
+            <button id="cancel-new-config" class="secondary" type="button" hidden>Cancel</button>
+          </div>
+          <output id="languages-result"></output>
+        </form>
+      </div>
     </section>
     <section class="setting" aria-labelledby="provider-title">
       <h2 id="provider-title">AI provider</h2>

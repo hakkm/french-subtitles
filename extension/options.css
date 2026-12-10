@@ -104,6 +104,19 @@ select { max-width: 18rem; }
 .lang-grid label { margin-top: 0; }
 .lang-grid select, .lang-grid input { max-width: none; }
 .custom-lang { margin-top: .35rem; }
+.config-table-wrap { overflow-x: auto; margin-bottom: 1rem; border: 1px solid var(--line); border-radius: .35rem; background: var(--control); }
+.config-table { width: 100%; border-collapse: collapse; font-size: .875rem; }
+.config-table th, .config-table td { padding: .5rem .6rem; text-align: left; border-bottom: 1px solid var(--line); vertical-align: middle; }
+.config-table tr:last-child td { border-bottom: 0; }
+.config-table th { background: var(--tint); font-size: .78rem; color: var(--muted); font-weight: 650; }
+.config-table tr.is-active { background: var(--tint); }
+.config-table select { min-height: 2rem; max-width: 16rem; padding: .2rem .45rem; font-size: .84rem; }
+.config-table .row-actions { display: flex; flex-wrap: wrap; gap: .35rem; align-items: center; }
+.config-table button { margin-top: 0; min-height: 2rem; padding: .2rem .55rem; font-size: .8rem; }
+.active-pill { display: inline-block; padding: .15rem .5rem; border-radius: 999px; background: var(--accent); color: var(--on-accent); font-size: .75rem; font-weight: 650; }
+.editor-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-bottom: .5rem; }
+.editor-head strong { font-size: .92rem; }
+.editor-head button { margin-top: 0; min-height: 2rem; padding: .2rem .6rem; font-size: .8rem; }
 
 button {
   margin-top: .85rem;

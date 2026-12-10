@@ -80,6 +80,45 @@ def same_languages(a, b):
     return languages.normalize_languages(a) == languages.normalize_languages(b)
 
 
+def saved_configs(config, docs, active_doc):
+    doc_ids = {item['id'] for item in docs}
+    raw = config.get('configs')
+    configs = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, dict) and item.get('id'):
+                doc_id = item.get('docId', '')
+                configs.append({
+                    'id': item['id'],
+                    'languages': languages.normalize_languages(item.get('languages')),
+                    'docId': doc_id if doc_id in doc_ids else '',
+                })
+    if not configs:
+        initial_langs = languages.normalize_languages(config.get('languages'))
+        configs = [{'id': 'default', 'languages': initial_langs, 'docId': active_doc['id'] if active_doc else ''}]
+        for doc in docs:
+            if (not active_doc or doc['id'] != active_doc['id']) and not any(same_languages(c['languages'], doc.get('languages')) for c in configs):
+                configs.append({'id': f"cfg-{doc['id']}", 'languages': languages.normalize_languages(doc.get('languages')), 'docId': doc['id']})
+    active_config = next((item for item in configs if item['id'] == config.get('active_config_id')), configs[0])
+    return configs, active_config
+
+
+def persist_active(docs, configs, active_config):
+    active_doc = next((item for item in docs if item['id'] == active_config.get('docId')), None)
+    updates = {
+        'docs': docs,
+        'configs': configs,
+        'active_config_id': active_config['id'],
+        'languages': languages.normalize_languages(active_config['languages']),
+        'active_doc_id': active_doc['id'] if active_doc else '',
+        'web_app_url': active_doc['web_app_url'] if active_doc else '',
+        'write_token': active_doc['write_token'] if active_doc else '',
+        'document_id': active_doc.get('document_id', '') if active_doc else '',
+    }
+    save_settings(updates)
+    return active_doc
+
+
 def status():
     config = capture.saved_settings()
     counts = {'queued': 0, 'processing': 0, 'failed': 0, 'pending': 0}
@@ -114,6 +153,8 @@ def status():
     except FileNotFoundError:
         upload = None
     docs, active_doc = saved_docs(config)
+    configs, active_config = saved_configs(config, docs, active_doc)
+    active_doc = next((item for item in docs if item['id'] == active_config.get('docId')), active_doc)
     script = setup.get('script_id', '')
     doc = setup.get('document_id') or (active_doc.get('document_id', '') if active_doc else config.get('document_id', ''))
     try:
@@ -126,7 +167,8 @@ def status():
             'googleConnected': bool(active_doc), 'googleSetupAvailable': google_setup_available,
             'googleSetupError': google_setup_error, 'googleSetupStarted': bool(setup),
             'docs': public_docs(docs), 'activeDocId': active_doc['id'] if active_doc else '',
-            'languages': languages.normalize_languages(config.get('languages')),
+            'configs': configs, 'activeConfigId': active_config['id'],
+            'languages': languages.normalize_languages(active_config['languages']),
             'document': f'https://docs.google.com/document/d/{doc}/edit' if re.fullmatch(r'[\w-]+', doc) else '',
             'script': f'https://script.google.com/home/projects/{script}/edit' if re.fullmatch(r'[\w-]+', script) else '',
             'queue': counts, 'latest': latest, 'upload': upload}
@@ -139,34 +181,87 @@ def command(request):
         if state['queue']['pending'] or state['queue']['queued'] or state['queue']['processing']:
             capture.kick()
         return state
+    if operation == 'save_config':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, _ = saved_configs(saved, docs, active_doc)
+        next_languages = languages.normalize_languages(request.get('languages'))
+        doc_ids = {item['id'] for item in docs}
+        valid_doc_id = request.get('docId') if isinstance(request.get('docId'), str) and request.get('docId') in doc_ids else ''
+        target = next((item for item in configs if item['id'] == request.get('configId')), None) if request.get('configId') else None
+        if target:
+            target['languages'] = next_languages
+            if 'docId' in request:
+                target['docId'] = valid_doc_id
+        else:
+            target = {'id': secrets.token_hex(8), 'languages': next_languages, 'docId': valid_doc_id}
+            configs.append(target)
+        persist_active(docs, configs, target)
+        return {'config': target, 'configs': configs, 'activeConfigId': target['id'],
+                'languages': next_languages, 'activeDocId': target['docId']}
+    if operation == 'select_config':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, _ = saved_configs(saved, docs, active_doc)
+        target = next((item for item in configs if item['id'] == request.get('configId')), None)
+        if not target:
+            raise ValueError('Selected configuration was not found.')
+        doc = persist_active(docs, configs, target)
+        capture.atomic_write(capture.ROOT / '.retry-upload', '')
+        return {'activeConfigId': target['id'], 'activeDocId': doc['id'] if doc else '', 'languages': target['languages']}
+    if operation == 'set_config_doc':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
+        target = next((item for item in configs if item['id'] == request.get('configId')), None)
+        if not target:
+            raise ValueError('Selected configuration was not found.')
+        doc_ids = {item['id'] for item in docs}
+        target['docId'] = request.get('docId') if isinstance(request.get('docId'), str) and request.get('docId') in doc_ids else ''
+        active = target if target['id'] == active_config['id'] else active_config
+        doc = persist_active(docs, configs, active)
+        capture.atomic_write(capture.ROOT / '.retry-upload', '')
+        return {'configs': configs, 'activeConfigId': active['id'], 'activeDocId': doc['id'] if doc else ''}
+    if operation == 'delete_config':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
+        if len(configs) <= 1:
+            raise ValueError('Keep at least one language configuration.')
+        configs = [item for item in configs if item['id'] != request.get('configId')]
+        next_active = next((item for item in configs if item['id'] == active_config['id']), configs[0])
+        doc = persist_active(docs, configs, next_active)
+        return {'configs': configs, 'activeConfigId': next_active['id'],
+                'activeDocId': doc['id'] if doc else '', 'languages': next_active['languages']}
     if operation == 'set_languages':
         saved = capture.saved_settings()
         docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
         next_languages = languages.normalize_languages(request.get('languages'))
-        updates = {'languages': next_languages}
-        chosen = None
-        if isinstance(request.get('docId'), str) and request['docId']:
-            chosen = next((item for item in docs if item['id'] == request['docId']), None)
-        if chosen is None:
-            chosen = next((item for item in docs if same_languages(item.get('languages'), next_languages)), active_doc)
-        if chosen:
-            updates.update(active_doc_id=chosen['id'], web_app_url=chosen['web_app_url'],
-                           write_token=chosen['write_token'], document_id=chosen.get('document_id', ''))
-        save_settings(updates)
-        return {'languages': next_languages, 'activeDocId': chosen['id'] if chosen else ''}
+        doc_ids = {item['id'] for item in docs}
+        chosen_doc_id = request.get('docId') if isinstance(request.get('docId'), str) and request.get('docId') in doc_ids else ''
+        if not chosen_doc_id:
+            matching = next((item for item in docs if same_languages(item.get('languages'), next_languages)), None)
+            chosen_doc_id = matching['id'] if matching else active_config.get('docId', '')
+        active_config['languages'] = next_languages
+        if chosen_doc_id:
+            active_config['docId'] = chosen_doc_id
+        doc = persist_active(docs, configs, active_config)
+        return {'languages': next_languages, 'activeDocId': doc['id'] if doc else '', 'activeConfigId': active_config['id']}
     if operation == 'select_doc':
         saved = capture.saved_settings()
-        docs, _ = saved_docs(saved)
+        docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
         chosen = next((item for item in docs if item['id'] == request.get('docId')), None)
         if not chosen:
             raise ValueError('Selected Google Doc was not found.')
-        updates = {'active_doc_id': chosen['id'], 'web_app_url': chosen['web_app_url'],
-                   'write_token': chosen['write_token'], 'document_id': chosen.get('document_id', '')}
+        target = next((item for item in configs if item.get('docId') == chosen['id']), active_config)
+        target['docId'] = chosen['id']
         if request.get('syncLanguages') and chosen.get('languages'):
-            updates['languages'] = languages.normalize_languages(chosen['languages'])
-        save_settings(updates)
+            target['languages'] = languages.normalize_languages(chosen['languages'])
+        persist_active(docs, configs, target)
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
-        return {'activeDocId': chosen['id'], 'languages': updates.get('languages') or languages.normalize_languages(saved.get('languages'))}
+        return {'activeDocId': chosen['id'], 'activeConfigId': target['id'], 'languages': target['languages']}
     if operation == 'capture':
         browser_input = request.get('input')
         if not isinstance(browser_input, dict):
@@ -208,7 +303,8 @@ def command(request):
         spec = languages.language_spec(doc_languages)
         config = {'web_app_url': endpoint, 'write_token': key}
         tested = google_setup.receiver_check(config, min_layout=spec['min_layout_version'])
-        docs, _ = saved_docs(saved)
+        docs, active_doc = saved_docs(saved)
+        configs, _ = saved_configs(saved, docs, active_doc)
         name = (request.get('name', '').strip()[:120] if isinstance(request.get('name'), str) and request.get('name').strip() else '') or spec['doc_title']
         existing = next((item for item in docs if item['web_app_url'] == endpoint), None)
         entry = {
@@ -220,9 +316,21 @@ def command(request):
             'languages': doc_languages,
         }
         docs = [item for item in docs if item['web_app_url'] != endpoint] + [entry]
-        save_settings({**config, 'document_id': entry['document_id'], 'docs': docs, 'active_doc_id': entry['id']})
+        target_config = next((item for item in configs if item['id'] == request.get('configId')), None) if request.get('configId') else \
+            next((item for item in configs if same_languages(item['languages'], doc_languages)), None)
+        if target_config:
+            target_config['languages'] = doc_languages
+            target_config['docId'] = entry['id']
+        elif len(configs) == 1 and not configs[0].get('docId'):
+            configs[0]['languages'] = doc_languages
+            configs[0]['docId'] = entry['id']
+            target_config = configs[0]
+        else:
+            target_config = {'id': secrets.token_hex(8), 'languages': doc_languages, 'docId': entry['id']}
+            configs.append(target_config)
+        persist_active(docs, configs, target_config)
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
-        return {'checked': tested, 'docId': entry['id']}
+        return {'checked': tested, 'docId': entry['id'], 'configId': target_config['id']}
     if operation == 'retry':
         capture.run(SimpleNamespace(retry=True))
         return {}

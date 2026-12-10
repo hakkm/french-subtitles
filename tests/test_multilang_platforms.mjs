@@ -253,20 +253,25 @@ try {
   assert(ocrEnPost.expression.toLowerCase().includes('better late'), ocrEnPost.expression);
   assert.equal(geminiCalls[beforeOcrCalls].hasImage, false, 'English burned-in subtitle should use bundled eng OCR');
 
-  // 6. Switch to Spanish -> English only (1 detail column, no explanation) and connect a SECOND Doc!
+  // 6. Add a SECOND config row (Spanish -> English only) via "+ New language config" and connect a second Doc!
+  await options.click('#new-config-btn');
   await options.selectOption('#lang-source', 'es');
   await options.selectOption('#lang-target1', 'en');
   await options.selectOption('#lang-target2', '');
   await options.selectOption('#lang-explanation', '');
   assert.equal(await options.inputValue('#doc-name'), 'Spanish expressions (English)');
   await options.click('#save-languages');
-  await options.waitForFunction(() => document.getElementById('lang-preview').textContent.includes('AI vision directly'));
+  await options.waitForFunction(() => document.querySelectorAll('#configs-body tr').length === 2);
 
-  // Connect a second Google Doc for Spanish -> English and verify dropdown lists both Docs
+  // Connect a second Google Doc for the Spanish config row and verify table shows both configs & Docs
   await options.fill('#deployment', 'https://script.google.com/macros/s/test-spanish/exec');
   await options.fill('#write-token', 's'.repeat(40));
   await options.click('#google-form button[type="submit"]');
   await options.waitForFunction(() => document.getElementById('active-doc').options.length === 2);
+  const tableRows = await options.locator('#configs-body tr').allTextContents();
+  assert.equal(tableRows.length, 2);
+  assert(tableRows[0].includes('English → Arabic') && tableRows[0].includes('English expressions (Arabic · English)'), tableRows[0]);
+  assert(tableRows[1].includes('Spanish → English') && tableRows[1].includes('Spanish expressions (English)'), tableRows[1]);
 
   // 7. Netflix caption overlay capture (Spanish -> English, 1 detail column -> routed to Spanish Doc!)
   const nfPost = await capturePage('/netflix');
@@ -283,14 +288,13 @@ try {
   assert.equal(esVisionPost.expression, 'Más vale tarde que nunca');
   assert.equal(esVisionPost.details.length, 1);
 
-  // 9. Switch back to the first English Doc via the dropdown and verify languages sync back
-  const firstDocValue = await options.evaluate(() => document.getElementById('active-doc').options[0].value);
-  await options.selectOption('#active-doc', firstDocValue);
+  // 9. Switch back to the first English config row by clicking "Use" in the configs table
+  await options.locator('#configs-body tr').first().getByRole('button', {name: 'Use'}).click();
   await options.waitForFunction(() => document.getElementById('lang-source').value === 'en');
   const ytAgain = await capturePage('/youtube');
   assert.equal(ytAgain._endpoint, 'https://script.google.com/macros/s/test-multilang/exec');
 
-  console.log(`${browserLabel}: multi-language (1/2-col), multi-Doc dropdown switching, YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and non-bundled vision fallback passed.`);
+  console.log(`${browserLabel}: multi-language (1/2-col), configs-to-Docs table switching, YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and non-bundled vision fallback passed.`);
 } finally {
   await context.close();
   server.close();
