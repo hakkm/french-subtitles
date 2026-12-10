@@ -472,7 +472,7 @@ def process_one(job, metadata):
     try:
         # Durable completion marker prevents retranslation across the handoff boundary.
         if (job / 'translated.json').exists():
-            row = json.loads((job / 'translated.json').read_text())
+            row = json.loads((job / 'translated.json').read_text(encoding='utf-8'))
         else:
             row = translate(job, metadata)
             row.update(captured_at=metadata['captured_at'], source=metadata['source'],
@@ -510,7 +510,7 @@ def worker(slot=0):
         selected = None
         with locked('.jobs.lock'):
             for path in sorted((ROOT / 'jobs').glob('*/job.json')):
-                metadata = json.loads(path.read_text())
+                metadata = json.loads(path.read_text(encoding='utf-8'))
                 if metadata['state'] == 'queued':
                     metadata['state'] = 'processing'
                     atomic_write(path, json.dumps(metadata))
@@ -567,7 +567,7 @@ def daemon():
                 shutil.rmtree(completed, ignore_errors=True)
             with locked('.jobs.lock'):
                 for path in (ROOT / 'jobs').glob('*/job.json'):
-                    metadata = json.loads(path.read_text())
+                    metadata = json.loads(path.read_text(encoding='utf-8'))
                     if metadata['state'] == 'processing':
                         metadata['state'] = 'queued'
                         atomic_write(path, json.dumps(metadata))

@@ -82,7 +82,7 @@ class QueueTests(unittest.TestCase):
             c.process_one(job, metadata)
         ai.assert_not_called()
         self.assertFalse(job.exists())
-        self.assertEqual(json.loads((self.root/'pending'/(metadata['id']+'.json')).read_text()), row)
+        self.assertEqual(json.loads((self.root/'pending'/(metadata['id']+'.json')).read_text(encoding='utf-8')), row)
 
     def test_translation_schema_and_full_scene_prompt(self):
         for payload in ({'found': True}, {'found': True, **{k:'' for k in c.FIELDS}},
@@ -91,10 +91,10 @@ class QueueTests(unittest.TestCase):
             job, metadata = self.enqueue()
             def execute(command, **kwargs):
                 result = job/'result.json'
-                result.write_text(payload if isinstance(payload,str) else json.dumps(payload))
+                result.write_text(payload if isinstance(payload,str) else json.dumps(payload), encoding='utf-8')
                 self.assertIn('anywhere', kwargs['input'].decode())
                 return SimpleNamespace(returncode=0)
-            with patch.object(c.subprocess, 'run', side_effect=execute):
+            with patch.object(c, 'codex_program', return_value='codex'), patch.object(c.subprocess, 'run', side_effect=execute):
                 if isinstance(payload,str) or 'arabic' not in payload or (payload['found'] and not payload['arabic']):
                     with self.assertRaises((RuntimeError, json.JSONDecodeError)):
                         c.translate(job, metadata)
