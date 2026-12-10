@@ -25,6 +25,7 @@ let savedConfigs = [];
 let activeConfigId = '';
 let editingConfigId = '';
 let creatingNewConfig = false;
+let editorOpen = false;
 let docNameEdited = false;
 
 async function call(operation, fields = {}) {
@@ -177,6 +178,21 @@ function readLanguageForm() {
   return normalizeLanguages(values);
 }
 
+function setEditorVisibility(open, {expandAdvanced = false} = {}) {
+  editorOpen = open;
+  get('workspace-editor').hidden = !open;
+  if (open && expandAdvanced) get('advanced-drawer').open = true;
+}
+
+function syncPresetHighlights(current) {
+  for (const card of document.querySelectorAll('.preset-card[data-preset]')) {
+    const p = PRESETS[card.dataset.preset];
+    const match = p && p.source === current.source && p.target1 === current.target1 &&
+      p.target2 === current.target2 && p.explanation === current.explanation;
+    card.classList.toggle('is-selected', Boolean(match));
+  }
+}
+
 function loadConfigIntoForm(config, isNew = false) {
   creatingNewConfig = isNew;
   editingConfigId = isNew ? '' : (config?.id || activeConfigId);
@@ -184,10 +200,9 @@ function loadConfigIntoForm(config, isNew = false) {
   for (const field of langIds) setLanguageField(field, langs[field]);
   docNameEdited = false;
   get('config-editor-title').textContent = isNew
-    ? 'New language workspace'
-    : `Editing workspace: ${configSummary(langs)}`;
+    ? 'Add a new workspace'
+    : `Edit workspace: ${configSummary(langs)}`;
   get('save-languages').textContent = isNew ? 'Add workspace' : 'Save workspace';
-  get('cancel-new-config').hidden = !isNew;
   if (connectedDocs.length > 0) {
     get('lang-doc').value = isNew ? '' : (config?.docId || '');
   }
@@ -283,6 +298,7 @@ function renderConfigsTable() {
     editBtn.textContent = 'Edit';
     editBtn.addEventListener('click', () => {
       loadConfigIntoForm(config, false);
+      setEditorVisibility(true, {expandAdvanced: true});
       get('lang-source').focus();
     });
     wrap.append(editBtn);
@@ -345,6 +361,7 @@ function updateLanguagePreview() {
     custom.required = isCustom && (field === 'source' || field === 'target1');
   }
   const current = readLanguageForm();
+  syncPresetHighlights(current);
   const spec = languageSpec(current);
   const ocrMode = spec.ocrLang === 'fra' ? 'Local OCR (French) + AI fallback'
     : spec.ocrLang === 'eng' ? 'Local OCR (English) + AI fallback'
@@ -405,7 +422,10 @@ async function refresh() {
       provider.value = state.provider;
       const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
       loadConfigIntoForm(activeCfg, false);
-      if (browserOnly && !state.googleSetupAvailable && !state.googleConnected) get('google-deployment').open = true;
+      const manualOnly = browserOnly && !state.googleSetupAvailable;
+      if (manualOnly && !state.googleConnected) get('google-deployment').open = true;
+      // Show the editor immediately only for first-time setup or manual-only builds; keep it calm once connected.
+      setEditorVisibility(!state.googleConnected || state.googleSetupStarted || manualOnly, {expandAdvanced: manualOnly});
       initialized = true;
     }
     populateDocSelects();
@@ -488,9 +508,9 @@ for (const field of langIds) {
   });
   get(`lang-${field}-custom`).addEventListener('input', updateLanguagePreview);
 }
-for (const chip of document.querySelectorAll('.chip[data-preset]')) {
-  chip.addEventListener('click', () => {
-    const preset = PRESETS[chip.dataset.preset];
+for (const card of document.querySelectorAll('.preset-card[data-preset]')) {
+  card.addEventListener('click', () => {
+    const preset = PRESETS[card.dataset.preset];
     if (!preset) return;
     for (const field of langIds) setLanguageField(field, preset[field]);
     docNameEdited = false;
@@ -502,12 +522,14 @@ get('doc-name').addEventListener('input', () => {
   docNameEdited = Boolean(get('doc-name').value.trim());
 });
 get('new-config-btn').addEventListener('click', () => {
+  const manualOnly = browserOnly && !googleSetupAvailable;
   loadConfigIntoForm({languages: {source: 'en', target1: 'ar', target2: '', explanation: 'en'}, docId: ''}, true);
-  get('lang-source').focus();
+  setEditorVisibility(true, {expandAdvanced: manualOnly});
 });
 get('cancel-new-config').addEventListener('click', () => {
   const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
   loadConfigIntoForm(activeCfg, false);
+  setEditorVisibility(false);
 });
 get('languages-form').addEventListener('submit', event => {
   event.preventDefault();

@@ -23,9 +23,13 @@
       <div class="panel-head">
         <div>
           <h2 id="workspaces-title">Language workspaces</h2>
-          <p class="hint">Each workspace pairs a language setup with the Google Doc where captures are saved.</p>
+          <p class="hint">Pick an active workspace below, or add another for a new language.</p>
         </div>
-        <button id="new-config-btn" type="button">+ New workspace</button>
+        <div class="head-actions">
+          <a id="document-link" class="head-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
+          <a id="script-link" class="head-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
+          <button id="new-config-btn" type="button">+ New workspace</button>
+        </div>
       </div>
 
       <div class="table-frame">
@@ -43,79 +47,89 @@
       </div>
       <output id="languages-result" class="banner-output"></output>
 
-      <div id="workspace-editor" class="editor-sheet">
+      <div id="workspace-editor" class="editor-sheet" hidden>
         <div class="editor-top">
-          <strong id="config-editor-title">Configure active workspace</strong>
-          <div class="preset-bar" aria-label="Quick language presets">
-            <button type="button" class="chip" data-preset="fr-ar-en">FR → AR + EN</button>
-            <button type="button" class="chip" data-preset="en-ar-en">EN → AR + EN</button>
-            <button type="button" class="chip" data-preset="es-en">ES → EN</button>
-            <button type="button" class="chip" data-preset="ja-en">JA → EN</button>
+          <div>
+            <strong id="config-editor-title">Set up your workspace</strong>
+            <p id="editor-subtitle" class="hint">Choose a quick preset below, or open Advanced to customize any language pair.</p>
           </div>
+          <button id="cancel-new-config" class="ghost" type="button">Close</button>
         </div>
 
         <form id="languages-form" class="editor-body">
-          <div class="lang-flow">
-            <div class="field">
-              <label for="lang-source">From (source X)</label>
-              <select id="lang-source"></select>
-              <input id="lang-source-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-            </div>
-            <div class="field">
-              <label for="lang-target1">Translate to (Y)</label>
-              <select id="lang-target1"></select>
-              <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-            </div>
-            <div class="field">
-              <label for="lang-target2">Second translation (Z)</label>
-              <select id="lang-target2"></select>
-              <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-            </div>
-            <div class="field">
-              <label for="lang-explanation">Explanation</label>
-              <select id="lang-explanation"></select>
-              <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-            </div>
+          <div class="preset-cards" role="group" aria-label="Quick language presets">
+            <button type="button" class="preset-card" data-preset="fr-ar-en">
+              <span class="preset-title">French → Arabic + English</span>
+              <span class="preset-sub">With French notes · Local OCR</span>
+            </button>
+            <button type="button" class="preset-card" data-preset="en-ar-en">
+              <span class="preset-title">English → Arabic</span>
+              <span class="preset-sub">With English notes · Local OCR</span>
+            </button>
+            <button type="button" class="preset-card" data-preset="es-en">
+              <span class="preset-title">Spanish → English</span>
+              <span class="preset-sub">1 translation column · AI vision</span>
+            </button>
+            <button type="button" class="preset-card" data-preset="ja-en">
+              <span class="preset-title">Japanese → English</span>
+              <span class="preset-sub">With English notes · AI vision</span>
+            </button>
           </div>
 
-          <div class="doc-preview-card" aria-label="Google Doc table preview">
-            <div class="preview-meta">
-              <span class="preview-label">Google Doc layout preview</span>
-              <span id="lang-preview" class="preview-ocr"></span>
-            </div>
-            <div id="doc-mini-preview" class="mini-doc"></div>
+          <div id="lang-doc-row" class="field simple-doc-row" hidden>
+            <label for="lang-doc">Save into</label>
+            <select id="lang-doc"></select>
           </div>
 
-          <div class="destination-box">
-            <div class="dest-header">
-              <span class="dest-title">Destination Google Doc</span>
-              <div class="links">
-                <a id="document-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
-                <a id="script-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
-              </div>
+          <div class="actions editor-actions">
+            <div id="auto-setup" class="inline-setup" hidden>
+              <button id="provision" type="button">Create Google Doc and deploy script</button>
             </div>
+            <button id="save-languages" class="secondary" type="submit">Save workspace</button>
+            <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
+          </div>
+          <p id="auto-setup-hint" class="hint" hidden>First time? Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before creating a Doc.</p>
 
-            <div class="dest-grid">
-              <div id="lang-doc-row" class="field" hidden>
-                <label for="lang-doc">Existing connected Doc</label>
-                <select id="lang-doc"></select>
+          <details id="advanced-drawer" class="advanced-drawer">
+            <summary>Customize languages, Doc name &amp; layout preview</summary>
+            <div class="advanced-content">
+              <div class="lang-flow">
+                <div class="field">
+                  <label for="lang-source">From (source X)</label>
+                  <select id="lang-source"></select>
+                  <input id="lang-source-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                </div>
+                <div class="field">
+                  <label for="lang-target1">Translate to (Y)</label>
+                  <select id="lang-target1"></select>
+                  <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                </div>
+                <div class="field">
+                  <label for="lang-target2">Second translation (Z)</label>
+                  <select id="lang-target2"></select>
+                  <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                </div>
+                <div class="field">
+                  <label for="lang-explanation">Explanation</label>
+                  <select id="lang-explanation"></select>
+                  <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                </div>
               </div>
-              <div id="new-doc-name-row" class="field">
-                <label for="doc-name">New Doc name (auto-suggested)</label>
+
+              <div id="new-doc-name-row" class="field doc-name-field">
+                <label for="doc-name">New Google Doc name (auto-suggested)</label>
                 <input id="doc-name" type="text" maxlength="120" autocomplete="off">
               </div>
-            </div>
 
-            <div class="actions editor-actions">
-              <button id="save-languages" type="submit">Save workspace</button>
-              <div id="auto-setup" class="inline-setup" hidden>
-                <button id="provision" class="secondary" type="button">Create Google Doc and deploy script</button>
+              <div class="doc-preview-card" aria-label="Google Doc table preview">
+                <div class="preview-meta">
+                  <span class="preview-label">Google Doc layout preview</span>
+                  <span id="lang-preview" class="preview-ocr"></span>
+                </div>
+                <div id="doc-mini-preview" class="mini-doc"></div>
               </div>
-              <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
-              <button id="cancel-new-config" class="ghost" type="button" hidden>Cancel</button>
             </div>
-            <p id="auto-setup-hint" class="hint" hidden>Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before creating a Doc automatically.</p>
-          </div>
+          </details>
         </form>
 
         <div id="doc-selector" class="sr-only" hidden>
@@ -123,7 +137,7 @@
         </div>
 
         <details id="google-deployment" class="manual-deploy">
-          <summary>Or connect an existing Apps Script deployment manually</summary>
+          <summary>Advanced: connect an existing Apps Script deployment manually</summary>
           <form id="google-form" class="manual-grid">
             <div class="field">
               <label for="deployment">Deployment URL</label>
