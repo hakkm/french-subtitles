@@ -26,6 +26,21 @@ const pages = {
   '/prime': `<!doctype html><title>Prime Video Series</title>
     <video id="v" width="640" height="360" style="width:640px;height:360px;background:#111"></video>
     <div class="atvwebplayersdk-captions-text">Piece of cake.</div>`,
+  '/german': `<!doctype html><title>German Film</title>
+    <div class="html5-video-player">
+      <video id="v" width="640" height="360" style="width:640px;height:360px;background:#111"></video>
+      <div class="ytp-caption-segment">Guten Tag!</div>
+    </div>`,
+  '/italian': `<!doctype html><title>Italian Film</title>
+    <div class="html5-video-player">
+      <video id="v" width="640" height="360" style="width:640px;height:360px;background:#111"></video>
+      <div class="ytp-caption-segment">Ciao bella!</div>
+    </div>`,
+  '/japanese': `<!doctype html><title>Japanese Anime</title>
+    <div class="html5-video-player">
+      <video id="v" width="640" height="360" style="width:640px;height:360px;background:#111"></video>
+      <div class="ytp-caption-segment">お疲れ様です</div>
+    </div>`,
   '/multitrack': `<!doctype html><title>Bilingual HTML5 Player</title>
     <video id="v" width="640" height="360" muted autoplay style="width:640px;height:360px;background:#111"></video>
     <script>
@@ -141,13 +156,28 @@ try {
     const schema = body.generationConfig.responseJsonSchema;
     const hasImage = parts.some(p => p.inlineData);
     geminiCalls.push({prompt: parts[0].text, hasImage, required: schema.required});
-    const required = schema.required.filter(k => k !== 'found');
+    const prompt = parts[0].text;
+    const required = schema.required.filter(k => k !== 'found' && k !== 'detected_language');
     let reply;
-    if (required.includes('explanation') && !required.includes('target2')) {
-      reply = {found: true, expression: 'Break a leg tonight!', target1: 'حظاً موفقاً الليلة!',
+    if (prompt.includes('お疲れ様です')) {
+      reply = {found: true, detected_language: 'ja', expression: 'お疲れ様です', target1: 'يعطيك العافية', explanation: 'Polite Japanese expression of appreciation.'};
+    } else if (prompt.includes('Guten Tag!')) {
+      reply = required.includes('explanation')
+        ? {found: true, detected_language: 'de', expression: 'Guten Tag!', target1: 'مرحباً!', explanation: 'German greeting.'}
+        : {found: true, detected_language: 'de', expression: 'Guten Tag!', target1: 'Good day!'};
+    } else if (prompt.includes('Ciao bella!')) {
+      reply = required.includes('explanation')
+        ? {found: true, detected_language: 'it', expression: 'Ciao bella!', target1: 'مرحباً يا جميلة!', explanation: 'Italian greeting.'}
+        : {found: true, detected_language: 'it', expression: 'Ciao bella!', target1: 'Hello beautiful!'};
+    } else if (prompt.includes('¡Mucho gusto!')) {
+      reply = required.includes('explanation')
+        ? {found: true, detected_language: 'es', expression: '¡Mucho gusto!', target1: 'تشرفت بمعرفتك!', explanation: 'Spanish greeting.'}
+        : {found: true, detected_language: 'es', expression: '¡Mucho gusto!', target1: 'Nice to meet you!'};
+    } else if (required.includes('explanation') && !required.includes('target2')) {
+      reply = {found: true, detected_language: 'en', expression: 'Break a leg tonight!', target1: 'حظاً موفقاً الليلة!',
         explanation: 'An idiom wishing good luck before a performance.'};
     } else if (required.length === 2 && required.includes('target1')) {
-      reply = {found: true, expression: hasImage ? 'Más vale tarde que nunca' : '¡Mucho gusto!',
+      reply = {found: true, detected_language: 'es', expression: hasImage ? 'Más vale tarde que nunca' : '¡Mucho gusto!',
         target1: hasImage ? 'Better late than never' : 'Nice to meet you!'};
     } else {
       reply = {found: true, expression: 'Hello.', target1: 'مرحباً.', target2: 'Hello.', explanation: 'Greeting.'};
@@ -156,18 +186,29 @@ try {
       body: JSON.stringify({candidates: [{content: {parts: [{text: JSON.stringify(reply)}]}}]})});
   });
 
+  const createdDocs = [];
+  let multiDocEnabled = false;
   await context.route('https://script.google.com/macros/s/*/exec', async route => {
     const endpoint = route.request().url();
     if (route.request().method() === 'GET') {
       await route.fulfill({status: 200, contentType: 'application/json',
         body: JSON.stringify({ok: true, service: 'french-text-capture', schema_version: 2,
-          layout_version: receiverLayout, connection_check: true, flexible_columns: true})});
+          layout_version: receiverLayout, connection_check: true, flexible_columns: true,
+          multi_doc: multiDocEnabled})});
       return;
     }
     const body = JSON.parse(route.request().postData());
     if (body.check_connection) {
       await route.fulfill({status: 200, contentType: 'application/json',
-        body: JSON.stringify({ok: true, schema_version: 2, layout_version: receiverLayout})});
+        body: JSON.stringify({ok: true, schema_version: 2, layout_version: receiverLayout, multi_doc: multiDocEnabled})});
+      return;
+    }
+    if (body.create_doc) {
+      const id = `auto-doc-${createdDocs.length + 1}`;
+      createdDocs.push({id, title: body.title, endpoint});
+      await route.fulfill({status: 200, contentType: 'application/json',
+        body: JSON.stringify({ok: true, schema_version: 2, layout_version: receiverLayout,
+          document_id: id, document_url: `https://docs.google.com/document/d/${id}/edit`})});
       return;
     }
     receiverPosts.push({...body, _endpoint: endpoint});
@@ -294,7 +335,76 @@ try {
   const ytAgain = await capturePage('/youtube');
   assert.equal(ytAgain._endpoint, 'https://script.google.com/macros/s/test-multilang/exec');
 
-  console.log(`${browserLabel}: multi-language (1/2-col), configs-to-Docs table switching, YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and non-bundled vision fallback passed.`);
+  // 10. Automatic document selection: Spanish subtitle captured while English is active auto-routes to Spanish Doc!
+  const autoEsPost = await capturePage('/netflix');
+  assert.equal(autoEsPost._endpoint, 'https://script.google.com/macros/s/test-spanish/exec');
+  assert.equal(autoEsPost.expression, '¡Mucho gusto!');
+  assert.equal(autoEsPost.details.length, 1);
+
+  // 11. Unconfigured language (German): held in needs_doc, shown in Options, and auto-flushed when German Doc is connected!
+  const beforeDePosts = receiverPosts.length;
+  const dePage = await context.newPage();
+  await dePage.goto(base + '/german', {waitUntil: 'load'});
+  await worker.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({url});
+    return globalThis.captureFixture(tab);
+  }, base + '/german');
+  await options.waitForSelector('#waiting-docs:not([hidden]) [data-waiting-lang="de"]');
+  assert.equal(receiverPosts.length, beforeDePosts, 'German capture must not upload to wrong Doc');
+  assert.equal(await options.textContent('#needs-doc-count'), '1');
+  await dePage.close();
+
+  // Click "Create German workspace" -> prefills source=de, then connect German Doc -> waiting German capture auto-uploads!
+  await options.locator('[data-waiting-lang="de"]').getByRole('button', {name: 'Create German notebook'}).click();
+  assert.equal(await options.inputValue('#lang-source'), 'de');
+  await options.fill('#deployment', 'https://script.google.com/macros/s/test-german/exec');
+  await options.fill('#write-token', 'g'.repeat(40));
+  await options.click('#google-form button[type="submit"]');
+  const deDeadline = Date.now() + 20000;
+  while (receiverPosts.length === beforeDePosts && Date.now() < deDeadline) {
+    await new Promise(r => setTimeout(r, 150));
+  }
+  assert.equal(receiverPosts.length, beforeDePosts + 1);
+  assert.equal(receiverPosts[receiverPosts.length - 1]._endpoint, 'https://script.google.com/macros/s/test-german/exec');
+  assert.equal(receiverPosts[receiverPosts.length - 1].expression, 'Guten Tag!');
+  await options.waitForSelector('#waiting-docs', {state: 'hidden'});
+
+  // 12. Unconfigured language (Italian): assign to existing Doc via "Save to Doc"
+  const beforeItPosts = receiverPosts.length;
+  const itPage = await context.newPage();
+  await itPage.goto(base + '/italian', {waitUntil: 'load'});
+  await worker.evaluate(async url => {
+    const [tab] = await chrome.tabs.query({url});
+    return globalThis.captureFixture(tab);
+  }, base + '/italian');
+  await options.waitForSelector('#waiting-docs:not([hidden]) [data-waiting-lang="it"]');
+  await itPage.close();
+  await options.locator('[data-waiting-lang="it"]').getByRole('button', {name: 'Save to Doc'}).click();
+  const itDeadline = Date.now() + 20000;
+  while (receiverPosts.length === beforeItPosts && Date.now() < itDeadline) {
+    await new Promise(r => setTimeout(r, 150));
+  }
+  assert.equal(receiverPosts.length, beforeItPosts + 1);
+  assert.equal(receiverPosts[receiverPosts.length - 1].expression, 'Ciao bella!');
+  await options.waitForSelector('#waiting-docs', {state: 'hidden'});
+
+  // 13. Auto-create dedicated Docs (ON by default): with multi_doc receiver, Japanese auto-creates a dedicated Doc & saves!
+  assert.equal(await options.isChecked('#opt-auto-detect'), true);
+  assert.equal(await options.isChecked('#opt-auto-create'), true);
+  multiDocEnabled = true;
+  const jaPost = await capturePage('/japanese');
+  assert.equal(createdDocs.length, 1);
+  assert(createdDocs[0].title.includes('Japanese'), createdDocs[0].title);
+  assert.equal(jaPost.document_id, 'auto-doc-1');
+  assert.equal(jaPost.expression, 'お疲れ様です');
+
+  // 14. Auto-detect OFF: disables Auto-create and routes Spanish to the currently active workspace (German) instead of Spanish Doc
+  await options.uncheck('#opt-auto-detect');
+  await options.waitForFunction(() => document.getElementById('opt-auto-create').disabled === true);
+  const noAutoPost = await capturePage('/netflix');
+  assert.equal(noAutoPost._endpoint, 'https://script.google.com/macros/s/test-german/exec');
+
+  console.log(`${browserLabel}: multi-language (1/2-col), auto-detect + auto-create toggles, needs-doc waiting queue & resolution, configs-to-Docs table, YouTube/Netflix/Prime/HTML5 multi-track, bundled English OCR, and vision fallback passed.`);
 } finally {
   await context.close();
   server.close();

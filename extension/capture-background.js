@@ -57,6 +57,7 @@ export async function capture(tab) {
   const request = {
     operation: 'capture',
     input: text ? {text} : {image},
+    trackLang: scene.trackLang || '',
     source: {page_url: tab.url, title: tab.title || '', playback_seconds: scene.playback}
   };
   const reply = await (browserOnly ? enqueueBrowser(request) : captureRequest(request));

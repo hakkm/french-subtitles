@@ -1,5 +1,5 @@
 import {jsonRequest, RequestError} from './browser-receiver.js';
-import {buildPrompts} from './languages.js';
+import {buildPrompts, normalizeDetectedLanguage} from './languages.js';
 
 export async function translate(key, {text, image}, languages) {
   const {spec, fields, schema, textPrompt, imagePrompt} = buildPrompts(languages);
@@ -40,6 +40,8 @@ export async function translate(key, {text, image}, languages) {
   }
   const details = spec.details.map(item => row[item.key]);
   const output = {expression: row.expression, details};
+  const detectedLanguage = normalizeDetectedLanguage(row.detected_language);
+  if (detectedLanguage) output.detectedLanguage = detectedLanguage;
   if (spec.isLegacyFrench && details.length === 3) {
     output.arabic = details[0];
     output.english = details[1];

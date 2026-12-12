@@ -19,6 +19,7 @@ function doGet() {
   // Read-only version check; never open or modify the document for this request.
   return reply_({ok: true, service: 'french-text-capture', schema_version: 2,
     layout_version: Number(LAYOUT_VERSION), connection_check: true, flexible_columns: true,
+    multi_doc: true,
     message: 'Use POST to save. No document content is exposed.'});
 }
 
@@ -61,30 +62,59 @@ function doPost(e) {
   if (!expected || payload.token !== expected) return reply_({ok: false, error: 'Unauthorized'});
   if (payload.check_connection === true) {
     try {
-      Docs.Documents.get(DOCUMENT_ID, {fields: 'documentId'});
-      return reply_({ok: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
+      const checkId = typeof payload.document_id === 'string' && /^[\w-]+$/.test(payload.document_id)
+        ? payload.document_id : DOCUMENT_ID;
+      Docs.Documents.get(checkId, {fields: 'documentId'});
+      return reply_({ok: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION), multi_doc: true});
     } catch (error) {
       return reply_({ok: false, error: String(error)});
+    }
+  }
+  if (payload.create_doc === true) {
+    const title = typeof payload.title === 'string' ? payload.title.replace(/[\r\n\t]+/g, ' ').trim().slice(0, 120) : '';
+    if (!title) return reply_({ok: false, error: 'A document title is required'});
+    const createLock = LockService.getScriptLock();
+    if (!createLock.tryLock(20000)) return reply_({ok: false, error: 'Busy; retry later', retryable: true});
+    try {
+      const created = DocumentApp.create(title);
+      const docId = created.getId();
+      created.saveAndClose();
+      return reply_({
+        ok: true,
+        schema_version: 2,
+        layout_version: Number(LAYOUT_VERSION),
+        document_id: docId,
+        document_url: 'https://docs.google.com/document/d/' + docId + '/edit'
+      });
+    } catch (error) {
+      const message = String(error);
+      return reply_({ok: false, error: message,
+        retryable: /rate limit|temporar|timed? ?out|service invoked too many times|internal error/i.test(message)});
+    } finally {
+      createLock.releaseLock();
     }
   }
   const entry = extractEntry_(payload);
   if (!entry) {
     return reply_({ok: false, error: 'An expression and 1 to 3 nonempty detail fields are required'});
   }
+  const targetDocId = typeof payload.document_id === 'string' && /^[\w-]+$/.test(payload.document_id)
+    ? payload.document_id : DOCUMENT_ID;
+  const layoutProp = 'TABLE_LAYOUT_VERSION_' + targetDocId;
   const lock = LockService.getScriptLock();
   if (!lock.tryLock(20000)) return reply_({ok: false, error: 'Busy; retry later'});
   try {
-    const doc = DocumentApp.openById(DOCUMENT_ID);
+    const doc = DocumentApp.openById(targetDocId);
     const capture = typeof payload.capture_id === 'string' && /^[a-f0-9]{32}$/.test(payload.capture_id)
       ? 'FrenchCapture_' + payload.capture_id : '';
     if (capture && doc.getNamedRanges(capture).length) {
       doc.saveAndClose();
-      finishFooters_();
+      finishFooters_(entry.headers[0], targetDocId);
       return reply_({ok: true, duplicate: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
     }
     const body = doc.getBody();
     let table = findTable_(body, entry.headers[0]);
-    let needsLayout = properties.getProperty(LAYOUT_PROPERTY) !== LAYOUT_VERSION;
+    let needsLayout = properties.getProperty(layoutProp) !== LAYOUT_VERSION;
     if (!table) {
       table = body.appendTable([[entry.headers[0], '']]);
       createDetails_(table.getCell(0, 1), entry.headers.slice(1), null);
@@ -108,8 +138,8 @@ function doPost(e) {
       if (source.has_data) writeSource_(sourceCell, source);
       if (capture) rememberCapture_(doc, table.getCell(index, 0), capture);
       doc.saveAndClose();
-      finishFooters_(entry.headers[0]);
-      if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
+      finishFooters_(entry.headers[0], targetDocId);
+      if (needsLayout) properties.setProperty(layoutProp, LAYOUT_VERSION);
       return reply_({ok: true, duplicate: true, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
     }
     const row = table.appendTableRow();
@@ -118,8 +148,8 @@ function doPost(e) {
     formatGroup_(row, table.getNumRows() - 1, usableWidth_(body), rtlMap);
     if (capture) rememberCapture_(doc, row.getCell(0), capture);
     doc.saveAndClose();
-    finishFooters_(entry.headers[0]);
-    if (needsLayout) properties.setProperty(LAYOUT_PROPERTY, LAYOUT_VERSION);
+    finishFooters_(entry.headers[0], targetDocId);
+    if (needsLayout) properties.setProperty(layoutProp, LAYOUT_VERSION);
     return reply_({ok: true, duplicate: false, schema_version: 2, layout_version: Number(LAYOUT_VERSION)});
   } catch (error) {
     const message = String(error);
@@ -487,8 +517,9 @@ function findDocsTable_(content, preferredHeader) {
 
 // DocumentApp cannot create merged cells or style the empty paragraph Docs keeps beside a nested
 // table, so both are done with the Docs API. Styling first: it never moves indexes.
-function mergeFooters_(preferredHeader) {
-  const content = Docs.Documents.get(DOCUMENT_ID).body.content;
+function mergeFooters_(preferredHeader, docId) {
+  const targetId = docId || DOCUMENT_ID;
+  const content = Docs.Documents.get(targetId).body.content;
   const outer = findDocsTable_(content, preferredHeader);
   if (!outer) return [];
   const spacers = [], requests = [], rows = [];
@@ -518,14 +549,15 @@ function mergeFooters_(preferredHeader) {
   });
   // Later tables first, so earlier start indexes remain valid.
   requests.reverse();
-  if (spacers.length || requests.length) Docs.Documents.batchUpdate({requests: spacers.concat(requests)}, DOCUMENT_ID);
+  if (spacers.length || requests.length) Docs.Documents.batchUpdate({requests: spacers.concat(requests)}, targetId);
   return rows;
 }
 
-function finishFooters_(preferredHeader) {
-  const merged = mergeFooters_(preferredHeader);
+function finishFooters_(preferredHeader, docId) {
+  const targetId = docId || DOCUMENT_ID;
+  const merged = mergeFooters_(preferredHeader, targetId);
   if (!merged.length) return;
-  const doc = DocumentApp.openById(DOCUMENT_ID);
+  const doc = DocumentApp.openById(targetId);
   const table = findTable_(doc.getBody(), preferredHeader);
   merged.forEach(item => {
     const cell = details_(table.getRow(item.index), false, item.cols).getCell(1, 0);

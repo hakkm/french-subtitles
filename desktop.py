@@ -119,9 +119,95 @@ def persist_active(docs, configs, active_config):
     return active_doc
 
 
+def _waiting_entries():
+    waiting_dir = capture.ROOT / 'waiting'
+    if not waiting_dir.exists():
+        return []
+    entries = []
+    for path in sorted(waiting_dir.glob('*.json')):
+        try:
+            row = json.loads(path.read_text(encoding='utf-8'))
+            entries.append((path, row))
+        except (OSError, ValueError):
+            continue
+    return entries
+
+
+def waiting_by_language():
+    groups = {}
+    for path, row in _waiting_entries():
+        lang = languages.normalize_detected_language(row.get('detected_language')) or 'unknown'
+        group = groups.get(lang)
+        if group is None:
+            info = languages.language_info(lang) if lang != 'unknown' else None
+            group = {
+                'language': lang,
+                'label': 'Unknown language' if lang == 'unknown' else (info['label'] if info else lang),
+                'count': 0,
+                'samples': [],
+                'jobIds': [],
+            }
+            groups[lang] = group
+        group['count'] += 1
+        group['jobIds'].append(path.stem)
+        expr = row.get('expression', '').strip() if isinstance(row.get('expression'), str) else ''
+        if expr and len(group['samples']) < 3 and expr not in group['samples']:
+            group['samples'].append(expr[:80])
+    return list(groups.values())
+
+
+def _dispatch_waiting_row(path, row, target_doc_id, target_languages):
+    target_langs = languages.normalize_languages(target_languages)
+    row_langs = languages.normalize_languages(row.get('languages'))
+    if row_langs == target_langs:
+        pending = capture.ROOT / 'pending'
+        pending.mkdir(mode=0o700, exist_ok=True)
+        row['doc_id'] = target_doc_id
+        row['languages'] = target_langs
+        capture.atomic_write(pending / path.name, json.dumps(row, ensure_ascii=False))
+        path.unlink(missing_ok=True)
+        return True
+    expr = row.get('expression', '').strip() if isinstance(row.get('expression'), str) else ''
+    if not expr:
+        return False
+    jobs = capture.ROOT / 'jobs'
+    jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
+    job_dir = jobs / path.stem
+    job_dir.mkdir(mode=0o700, exist_ok=True)
+    capture.atomic_write(job_dir / 'caption.txt', expr)
+    metadata = dict(
+        id=path.stem,
+        captured_at=row.get('captured_at', ''),
+        source=row.get('source', {}),
+        languages=target_langs,
+        doc_id=target_doc_id,
+        assigned_doc_id=target_doc_id,
+        detected_language=row.get('detected_language', ''),
+        crop_top=0,
+        enqueued=0,
+        started=row.get('timing_started', 0),
+        state='queued',
+        acquisition=0,
+    )
+    capture.atomic_write(job_dir / 'job.json', json.dumps(metadata))
+    path.unlink(missing_ok=True)
+    return True
+
+
+def promote_waiting(docs, configs, active_config):
+    promoted = 0
+    for path, row in _waiting_entries():
+        match, _ = languages.find_matching_config(configs, docs, row.get('detected_language'), active_config['id'])
+        if not match or not match.get('docId') or not any(d['id'] == match['docId'] for d in docs):
+            continue
+        if _dispatch_waiting_row(path, row, match['docId'], match['languages']):
+            promoted += 1
+    return promoted
+
+
 def status():
     config = capture.saved_settings()
-    counts = {'queued': 0, 'processing': 0, 'failed': 0, 'pending': 0}
+    counts = {'queued': 0, 'processing': 0, 'failed': 0, 'pending': 0, 'needs_doc': 0}
     for file in (capture.ROOT / 'jobs').glob('*/job.json'):
         try:
             state = json.loads(file.read_text(encoding='utf-8'))['state']
@@ -130,6 +216,8 @@ def status():
         except FileNotFoundError:
             pass
     counts['pending'] = sum(1 for _ in (capture.ROOT / 'pending').glob('*.json'))
+    waiting_groups = waiting_by_language()
+    counts['needs_doc'] = sum(group['count'] for group in waiting_groups)
     latest = None
     path = capture.ROOT / 'capture-timings.jsonl'
     if path.exists():
@@ -140,8 +228,11 @@ def status():
                     event = json.loads(line)
                 except ValueError:
                     continue
-                if event.get('outcome') in ('saved', 'no_text', 'retained_for_retry'):
-                    latest = {key: event[key] for key in ('job', 'outcome')}
+                if event.get('outcome') in ('saved', 'no_text', 'retained_for_retry', 'needs_doc'):
+                    latest = {key: event[key] for key in ('job', 'outcome', 'language') if key in event}
+                    if latest.get('outcome') == 'needs_doc' and latest.get('language'):
+                        info = languages.language_info(latest['language'])
+                        latest['label'] = info['label'] if info else latest['language']
     draft = capture.ROOT / 'google-setup.json'
     problem = capture.ROOT / 'upload-status.json'
     try:
@@ -171,7 +262,7 @@ def status():
             'languages': languages.normalize_languages(active_config['languages']),
             'document': f'https://docs.google.com/document/d/{doc}/edit' if re.fullmatch(r'[\w-]+', doc) else '',
             'script': f'https://script.google.com/home/projects/{script}/edit' if re.fullmatch(r'[\w-]+', script) else '',
-            'queue': counts, 'latest': latest, 'upload': upload}
+            'queue': counts, 'waitingByLanguage': waiting_groups, 'latest': latest, 'upload': upload}
 
 
 def command(request):
@@ -197,6 +288,9 @@ def command(request):
             target = {'id': secrets.token_hex(8), 'languages': next_languages, 'docId': valid_doc_id}
             configs.append(target)
         persist_active(docs, configs, target)
+        if target.get('docId') and promote_waiting(docs, configs, target):
+            capture.atomic_write(capture.ROOT / '.retry-upload', '')
+            capture.kick()
         return {'config': target, 'configs': configs, 'activeConfigId': target['id'],
                 'languages': next_languages, 'activeDocId': target['docId']}
     if operation == 'select_config':
@@ -220,6 +314,8 @@ def command(request):
         target['docId'] = request.get('docId') if isinstance(request.get('docId'), str) and request.get('docId') in doc_ids else ''
         active = target if target['id'] == active_config['id'] else active_config
         doc = persist_active(docs, configs, active)
+        if target.get('docId') and promote_waiting(docs, configs, active):
+            capture.kick()
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'configs': configs, 'activeConfigId': active['id'], 'activeDocId': doc['id'] if doc else ''}
     if operation == 'delete_config':
@@ -262,11 +358,47 @@ def command(request):
         persist_active(docs, configs, target)
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'activeDocId': chosen['id'], 'activeConfigId': target['id'], 'languages': target['languages']}
+    if operation == 'assign_waiting':
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
+        raw_lang = request.get('language', '')
+        target_lang = languages.normalize_detected_language(raw_lang) or ('unknown' if raw_lang == 'unknown' else '')
+        chosen = next((item for item in docs if item['id'] == request.get('docId')), None)
+        if not target_lang or not chosen:
+            raise ValueError('Choose a connected Google Doc for the waiting captures.')
+        doc_config = next((item for item in configs if item.get('docId') == chosen['id']), None)
+        target_langs = languages.normalize_languages((doc_config or chosen or active_config).get('languages'))
+        assigned = 0
+        for path, row in _waiting_entries():
+            row_lang = languages.normalize_detected_language(row.get('detected_language')) or 'unknown'
+            if row_lang.lower() != target_lang.lower():
+                continue
+            if _dispatch_waiting_row(path, row, chosen['id'], target_langs):
+                assigned += 1
+        if assigned:
+            capture.atomic_write(capture.ROOT / '.retry-upload', '')
+            capture.kick()
+        return {'assigned': assigned, 'docName': chosen.get('name', '')}
+    if operation == 'discard_waiting':
+        raw_lang = request.get('language', '')
+        target_lang = languages.normalize_detected_language(raw_lang) or ('unknown' if raw_lang == 'unknown' else '')
+        if not target_lang:
+            raise ValueError('Specify a language to discard.')
+        discarded = 0
+        for path, row in _waiting_entries():
+            row_lang = languages.normalize_detected_language(row.get('detected_language')) or 'unknown'
+            if row_lang.lower() != target_lang.lower():
+                continue
+            path.unlink(missing_ok=True)
+            discarded += 1
+        return {'discarded': discarded}
     if operation == 'capture':
         browser_input = request.get('input')
         if not isinstance(browser_input, dict):
             raise ValueError('Capture is missing its subtitle or frame.')
-        job = capture.enqueue(SimpleNamespace(image=None, crop_top=0), browser_input, request.get('source'))
+        job = capture.enqueue(SimpleNamespace(image=None, crop_top=0), browser_input, request.get('source'),
+                              track_lang=request.get('trackLang', ''))
         capture.kick()
         return {'id': job}
     if operation == 'set_provider':
@@ -293,6 +425,11 @@ def command(request):
         raise ValueError('Choose Codex or Gemini.')
     if operation == 'provision_google':
         doc = google_setup.provision(request.get('name', ''), request.get('languages'))
+        saved = capture.saved_settings()
+        docs, active_doc = saved_docs(saved)
+        configs, active_config = saved_configs(saved, docs, active_doc)
+        if promote_waiting(docs, configs, active_config):
+            capture.kick()
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'documentId': doc}
     if operation == 'connect_google':
@@ -329,6 +466,8 @@ def command(request):
             target_config = {'id': secrets.token_hex(8), 'languages': doc_languages, 'docId': entry['id']}
             configs.append(target_config)
         persist_active(docs, configs, target_config)
+        if promote_waiting(docs, configs, target_config):
+            capture.kick()
         capture.atomic_write(capture.ROOT / '.retry-upload', '')
         return {'checked': tested, 'docId': entry['id'], 'configId': target_config['id']}
     if operation == 'retry':

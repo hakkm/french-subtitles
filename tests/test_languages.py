@@ -3,6 +3,7 @@ import io
 import json
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -161,6 +162,102 @@ class LanguageGeneralizationTests(unittest.TestCase):
                 self.assertEqual(switched['activeDocId'], r1['docId'])
                 self.assertEqual(switched['languages'], en_langs)
                 self.assertEqual(capture.saved_settings()['web_app_url'], 'https://script.google.com/macros/s/doc-en/exec')
+
+    def test_auto_document_selection_and_needs_doc_queue(self):
+        self.assertEqual(languages.normalize_detected_language('de-DE'), 'de')
+        self.assertEqual(languages.normalize_detected_language('German'), 'de')
+        self.assertEqual(languages.normalize_detected_language('spa'), 'es')
+        self.assertEqual(languages.normalize_detected_language('unknown'), '')
+
+        en_langs = {'source': 'en', 'target1': 'ar', 'target2': '', 'explanation': 'en'}
+        es_langs = {'source': 'es', 'target1': 'en', 'target2': '', 'explanation': ''}
+        de_langs = {'source': 'de', 'target1': 'en', 'target2': '', 'explanation': ''}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            posted = []
+
+            def fake_urlopen(req, timeout=0):
+                if req.get_method() == 'GET':
+                    return _FakeResponse({'ok': True, 'service': 'french-text-capture',
+                        'schema_version': 2, 'layout_version': 7, 'connection_check': True})
+                body = json.loads(req.data.decode('utf-8'))
+                if not body.get('check_connection'):
+                    posted.append((req.full_url, body))
+                return _FakeResponse({'ok': True, 'duplicate': False, 'schema_version': 2, 'layout_version': 7})
+
+            def fake_gemini(config, prompt, image, schema=None):
+                if 'Guten Tag' in prompt:
+                    if 'explanation' in schema['properties']:
+                        return {'found': True, 'detected_language': 'de', 'expression': 'Guten Tag',
+                                'target1': 'صباح الخير', 'explanation': 'German greeting.'}
+                    return {'found': True, 'detected_language': 'de', 'expression': 'Guten Tag',
+                            'target1': 'Good day'}
+                if 'Hola' in prompt:
+                    if 'explanation' in schema['properties']:
+                        return {'found': True, 'detected_language': 'es', 'expression': 'Hola',
+                                'target1': 'مرحباً', 'explanation': 'Spanish greeting.'}
+                    return {'found': True, 'detected_language': 'es', 'expression': 'Hola', 'target1': 'Hello'}
+                return {'found': True, 'detected_language': 'it', 'expression': 'Ciao',
+                        'target1': 'مرحباً', 'explanation': 'Italian greeting.'}
+
+            with mock.patch.object(capture, 'ROOT', root), mock.patch.object(capture, 'notify'), \
+                    mock.patch.object(capture, 'kick'), \
+                    mock.patch.object(capture, 'gemini_translate', side_effect=fake_gemini), \
+                    mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
+                desktop.save_settings({'provider': 'gemini', 'gemini_key': 'k' * 20})
+                r_en = desktop.command({'operation': 'connect_google',
+                    'endpoint': 'https://script.google.com/macros/s/doc-en/exec',
+                    'key': 'a' * 40, 'name': 'English Doc', 'languages': en_langs})
+                desktop.command({'operation': 'connect_google',
+                    'endpoint': 'https://script.google.com/macros/s/doc-es/exec',
+                    'key': 'b' * 40, 'name': 'Spanish Doc', 'languages': es_langs})
+                # Active workspace is English.
+                desktop.command({'operation': 'select_doc', 'docId': r_en['docId'], 'syncLanguages': True})
+
+                # 1. Spanish subtitle auto-routes to Spanish Doc (re-translating to 1-col schema).
+                es_id = capture.enqueue(SimpleNamespace(image=None, crop_top=0), {'text': 'Hola'}, {})
+                es_meta = json.loads((root / 'jobs' / es_id / 'job.json').read_text(encoding='utf-8'))
+                capture.process_one(root / 'jobs' / es_id, es_meta)
+                self.assertEqual(capture.upload_pending(capture.load_config()), 1)
+                self.assertEqual(posted[-1][0], 'https://script.google.com/macros/s/doc-es/exec')
+                self.assertEqual(posted[-1][1]['details'], ['Hello'])
+
+                # 2. German subtitle has no workspace -> held in waiting/ (needs_doc).
+                de_id = capture.enqueue(SimpleNamespace(image=None, crop_top=0), {'text': 'Guten Tag'}, {})
+                de_meta = json.loads((root / 'jobs' / de_id / 'job.json').read_text(encoding='utf-8'))
+                capture.process_one(root / 'jobs' / de_id, de_meta)
+                st = desktop.status()
+                self.assertEqual(st['queue']['needs_doc'], 1)
+                self.assertEqual(st['waitingByLanguage'][0]['language'], 'de')
+                self.assertEqual(st['waitingByLanguage'][0]['samples'], ['Guten Tag'])
+
+                # 3. Connecting a German Doc auto-promotes the waiting German capture!
+                desktop.command({'operation': 'connect_google',
+                    'endpoint': 'https://script.google.com/macros/s/doc-de/exec',
+                    'key': 'c' * 40, 'name': 'German Doc', 'languages': de_langs})
+                self.assertEqual(desktop.status()['queue']['needs_doc'], 0)
+                # It needed re-translation (from 2-col English target to 1-col German target), so process the re-queued job:
+                re_meta = json.loads((root / 'jobs' / de_id / 'job.json').read_text(encoding='utf-8'))
+                capture.process_one(root / 'jobs' / de_id, re_meta)
+                self.assertEqual(capture.upload_pending(capture.load_config()), 1)
+                self.assertEqual(posted[-1][0], 'https://script.google.com/macros/s/doc-de/exec')
+                self.assertEqual(posted[-1][1]['details'], ['Good day'])
+
+                # 4. Italian subtitle held -> assign_waiting sends to English Doc; another discarded.
+                it_id = capture.enqueue(SimpleNamespace(image=None, crop_top=0), {'text': 'Ciao'}, {})
+                it_meta = json.loads((root / 'jobs' / it_id / 'job.json').read_text(encoding='utf-8'))
+                capture.process_one(root / 'jobs' / it_id, it_meta)
+                self.assertEqual(desktop.status()['queue']['needs_doc'], 1)
+                assigned = desktop.command({'operation': 'assign_waiting', 'language': 'it', 'docId': r_en['docId']})
+                self.assertEqual(assigned['assigned'], 1)
+                self.assertEqual(desktop.status()['queue']['needs_doc'], 0)
+
+                it_id2 = capture.enqueue(SimpleNamespace(image=None, crop_top=0), {'text': 'Ciao'}, {})
+                it_meta2 = json.loads((root / 'jobs' / it_id2 / 'job.json').read_text(encoding='utf-8'))
+                capture.process_one(root / 'jobs' / it_id2, it_meta2)
+                discarded = desktop.command({'operation': 'discard_waiting', 'language': 'it'})
+                self.assertEqual(discarded['discarded'], 1)
+                self.assertEqual(desktop.status()['queue']['needs_doc'], 0)
 
 
 if __name__ == '__main__':

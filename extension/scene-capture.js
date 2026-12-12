@@ -61,7 +61,8 @@ export function readScene(preferredLang = 'fr') {
       if (error.name !== 'SecurityError') throw error;
     }
   }
-  return {area, crop, text, image, playback, children, ...viewport};
+  const trackLang = text && track?.language ? String(track.language).trim() : '';
+  return {area, crop, text, trackLang, image, playback, children, ...viewport};
 }
 
 export function selectScene(results) {

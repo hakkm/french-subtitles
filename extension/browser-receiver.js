@@ -48,6 +48,7 @@ export async function receiverPost(endpoint, payload, minLayout = 6) {
   if (result?.error === 'Unauthorized') throw new Error('The receiver rejected the write token.');
   if (result?.ok !== true) throw new Error(result?.error || 'The receiver rejected the request. Check the deployment and Docs authorization.');
   if (!current(result, minLayout)) throw new Error(layoutMessage(minLayout));
+  return result;
 }
 
 export function validateDeployment(endpoint, key) {

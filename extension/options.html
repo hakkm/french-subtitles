@@ -11,202 +11,249 @@
     <header class="topbar">
       <div class="brand">
         <h1>Scene Capture</h1>
-        <p class="subtitle">Capture subtitles and scene text into structured Google Docs.</p>
+        <div class="status-line">
+          <span id="companion" role="status">Checking service…</span>
+          <span class="sep" aria-hidden="true">/</span>
+          <span id="google-state" role="status">Checking Docs…</span>
+        </div>
       </div>
-      <div class="status-pills">
-        <span id="companion" class="pill" role="status">Checking service…</span>
-        <span id="google-state" class="pill" role="status">Checking Docs…</span>
-      </div>
+      <nav id="view-tabs" class="segmented" aria-label="Options views" hidden>
+        <button id="tab-home" class="seg-btn is-active" type="button" aria-pressed="true">Home</button>
+        <button id="tab-advanced" class="seg-btn" type="button" aria-pressed="false">Advanced</button>
+      </nav>
     </header>
 
-    <section class="panel" aria-labelledby="workspaces-title">
-      <div class="panel-head">
-        <div>
-          <h2 id="workspaces-title">Language workspaces</h2>
-          <p class="hint">Pick an active workspace below, or add another for a new language.</p>
-        </div>
-        <div class="head-actions">
-          <a id="document-link" class="head-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
-          <a id="script-link" class="head-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
-          <button id="new-config-btn" type="button">+ New workspace</button>
-        </div>
-      </div>
-
-      <div class="table-frame">
-        <table id="configs-table" class="workspace-table" aria-label="Saved language configurations and Google Docs">
-          <thead>
-            <tr>
-              <th class="col-status">Active</th>
-              <th>Languages</th>
-              <th>Google Doc</th>
-              <th class="col-actions">Actions</th>
-            </tr>
-          </thead>
-          <tbody id="configs-body"></tbody>
-        </table>
-      </div>
-      <output id="languages-result" class="banner-output"></output>
-
-      <div id="workspace-editor" class="editor-sheet" hidden>
-        <div class="editor-top">
-          <div>
-            <strong id="config-editor-title">Set up your workspace</strong>
-            <p id="editor-subtitle" class="hint">Choose a quick preset below, or open Advanced to customize any language pair.</p>
-          </div>
-          <button id="cancel-new-config" class="ghost" type="button">Close</button>
-        </div>
-
-        <form id="languages-form" class="editor-body">
-          <div class="preset-cards" role="group" aria-label="Quick language presets">
-            <button type="button" class="preset-card" data-preset="fr-ar-en">
-              <span class="preset-title">French → Arabic + English</span>
-              <span class="preset-sub">With French notes · Local OCR</span>
-            </button>
-            <button type="button" class="preset-card" data-preset="en-ar-en">
-              <span class="preset-title">English → Arabic</span>
-              <span class="preset-sub">With English notes · Local OCR</span>
-            </button>
-            <button type="button" class="preset-card" data-preset="es-en">
-              <span class="preset-title">Spanish → English</span>
-              <span class="preset-sub">1 translation column · AI vision</span>
-            </button>
-            <button type="button" class="preset-card" data-preset="ja-en">
-              <span class="preset-title">Japanese → English</span>
-              <span class="preset-sub">With English notes · AI vision</span>
-            </button>
-          </div>
-
-          <div id="lang-doc-row" class="field simple-doc-row" hidden>
-            <label for="lang-doc">Save into</label>
-            <select id="lang-doc"></select>
-          </div>
-
-          <div class="actions editor-actions">
-            <div id="auto-setup" class="inline-setup" hidden>
-              <button id="provision" type="button">Create Google Doc and deploy script</button>
-            </div>
-            <button id="save-languages" class="secondary" type="submit">Save workspace</button>
-            <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
-          </div>
-          <p id="auto-setup-hint" class="hint" hidden>First time? Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before creating a Doc.</p>
-
-          <details id="advanced-drawer" class="advanced-drawer">
-            <summary>Customize languages, Doc name &amp; layout preview</summary>
-            <div class="advanced-content">
-              <div class="lang-flow">
-                <div class="field">
-                  <label for="lang-source">From (source X)</label>
-                  <select id="lang-source"></select>
-                  <input id="lang-source-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-                </div>
-                <div class="field">
-                  <label for="lang-target1">Translate to (Y)</label>
-                  <select id="lang-target1"></select>
-                  <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-                </div>
-                <div class="field">
-                  <label for="lang-target2">Second translation (Z)</label>
-                  <select id="lang-target2"></select>
-                  <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-                </div>
-                <div class="field">
-                  <label for="lang-explanation">Explanation</label>
-                  <select id="lang-explanation"></select>
-                  <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
-                </div>
-              </div>
-
-              <div id="new-doc-name-row" class="field doc-name-field">
-                <label for="doc-name">New Google Doc name (auto-suggested)</label>
-                <input id="doc-name" type="text" maxlength="120" autocomplete="off">
-              </div>
-
-              <div class="doc-preview-card" aria-label="Google Doc table preview">
-                <div class="preview-meta">
-                  <span class="preview-label">Google Doc layout preview</span>
-                  <span id="lang-preview" class="preview-ocr"></span>
-                </div>
-                <div id="doc-mini-preview" class="mini-doc"></div>
-              </div>
-            </div>
-          </details>
-        </form>
-
-        <div id="doc-selector" class="sr-only" hidden>
-          <select id="active-doc" aria-label="Active connected Google Doc"></select>
-        </div>
-
-        <details id="google-deployment" class="manual-deploy">
-          <summary>Advanced: connect an existing Apps Script deployment manually</summary>
-          <form id="google-form" class="manual-grid">
-            <div class="field">
-              <label for="deployment">Deployment URL</label>
-              <input id="deployment" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
-            </div>
-            <div class="field">
-              <label for="write-token">Write token</label>
-              <input id="write-token" type="password" autocomplete="off" required>
-            </div>
-            <div class="actions">
-              <button type="submit">Connect deployment</button>
-            </div>
-          </form>
-        </details>
-        <output id="google-result" class="banner-output"></output>
-      </div>
+    <section id="setup-stepper" class="setup-intro" aria-label="Initial setup progress" hidden>
+      <h2>Connect your notebook</h2>
+      <p class="hint">Two one-time connections. After that, languages are detected and routed to the right Google Doc automatically.</p>
+      <ol class="stepper-bar">
+        <li id="step-ai" class="step-item"><span class="step-num">1</span>Gemini AI</li>
+        <li id="step-doc" class="step-item"><span class="step-num">2</span>First language &amp; Google Doc</li>
+      </ol>
     </section>
 
-    <div class="lower-grid">
-      <section class="panel" aria-labelledby="provider-title">
-        <div class="panel-head compact">
-          <h2 id="provider-title">AI provider</h2>
+    <main id="options-flow" class="options-flow">
+      <section id="workspaces-panel" class="section-block" aria-labelledby="workspaces-title">
+        <div class="section-head">
+          <div>
+            <h2 id="workspaces-title">Notebooks</h2>
+            <p id="workspaces-subtitle" class="hint">Click the toolbar icon on any video to capture.</p>
+          </div>
+          <div class="head-actions">
+            <a id="document-link" class="text-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
+            <a id="script-link" class="text-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
+            <button id="new-config-btn" type="button">+ Add notebook</button>
+          </div>
         </div>
-        <form id="provider-form">
-          <div id="provider-choice" class="field">
-            <label for="provider">Provider</label>
-            <select id="provider"><option value="codex">Codex CLI</option><option value="gemini">Gemini API</option></select>
+
+        <div id="waiting-docs" class="waiting-strip" aria-label="Captures waiting for a Google Doc" hidden>
+          <div class="waiting-head">
+            <strong>New language detected</strong>
+            <span class="hint">Create a dedicated notebook or save to an existing Doc.</span>
           </div>
-          <p id="codex-help" class="hint">Sign in with <code>codex login</code> if you haven’t already.</p>
-          <div id="gemini-help" hidden>
-            <p id="gemini-state" class="hint" role="status"></p>
-            <div id="gemini-key-entry" class="field">
-              <label for="gemini-key">Gemini API key</label>
-              <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from Google AI Studio">
-              <div class="links">
-                <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Get API key</a>
-                <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a>
-              </div>
+          <div id="waiting-docs-list" class="waiting-list"></div>
+        </div>
+
+        <div id="configs-table-frame" class="notebook-frame">
+          <table id="configs-table" class="workspace-table" aria-label="Saved language configurations and Google Docs">
+            <thead class="sr-only">
+              <tr>
+                <th>Status</th>
+                <th>Languages</th>
+                <th>Google Doc</th>
+                <th>Actions</th>
+              </tr>
+            </thead>
+            <tbody id="configs-body"></tbody>
+          </table>
+        </div>
+
+        <div id="automation-bar" class="automation-bar" aria-label="Automatic language and document settings">
+          <label class="switch-row">
+            <span class="switch-copy">
+              <strong>Auto-detect source language</strong>
+              <small>Route captures to the matching notebook automatically</small>
+            </span>
+            <span class="switch">
+              <input id="opt-auto-detect" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+          <label id="auto-create-wrap" class="switch-row">
+            <span class="switch-copy">
+              <strong>Auto-create dedicated Docs</strong>
+              <small>Create a new Google Doc automatically when a new language appears</small>
+            </span>
+            <span class="switch">
+              <input id="opt-auto-create" type="checkbox" checked>
+              <span class="switch-track" aria-hidden="true"></span>
+            </span>
+          </label>
+        </div>
+
+        <output id="languages-result" class="banner-output"></output>
+
+        <div id="workspace-editor" class="editor-sheet" hidden>
+          <div class="editor-top">
+            <div>
+              <strong id="config-editor-title">Add a notebook</strong>
+              <p id="editor-subtitle" class="hint">Pick a preset or open Customize below.</p>
             </div>
+            <button id="cancel-new-config" class="ghost" type="button">Cancel</button>
           </div>
-          <div class="actions">
-            <button id="connect-provider" type="submit">Connect provider</button>
-            <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
-            <button id="cancel-gemini-key" class="ghost" type="button" hidden>Cancel</button>
+
+          <form id="languages-form" class="editor-body">
+            <div class="preset-pills" role="group" aria-label="Quick language presets">
+              <button type="button" class="preset-card" data-preset="fr-ar-en">
+                <span class="preset-title">French</span>
+                <span class="preset-sub">Arabic + English</span>
+              </button>
+              <button type="button" class="preset-card" data-preset="en-ar-en">
+                <span class="preset-title">English</span>
+                <span class="preset-sub">Arabic</span>
+              </button>
+              <button type="button" class="preset-card" data-preset="es-en">
+                <span class="preset-title">Spanish</span>
+                <span class="preset-sub">English</span>
+              </button>
+              <button type="button" class="preset-card" data-preset="ja-en">
+                <span class="preset-title">Japanese</span>
+                <span class="preset-sub">English</span>
+              </button>
+            </div>
+
+            <div id="lang-doc-row" class="field simple-doc-row" hidden>
+              <label for="lang-doc">Google Doc</label>
+              <select id="lang-doc"></select>
+            </div>
+
+            <div class="actions editor-actions">
+              <div id="auto-setup" class="inline-setup" hidden>
+                <button id="provision" type="button">Create Google Doc and deploy script</button>
+              </div>
+              <button id="save-languages" class="secondary" type="submit">Save notebook</button>
+              <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
+            </div>
+            <p id="auto-setup-hint" class="hint setup-note" hidden>First time? Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before signing in. If Google asks to authorize the script, open the Apps Script editor, run <code>setup()</code>, then click <strong>Resume Google setup</strong>.</p>
+
+            <details id="advanced-drawer" class="disclosure">
+              <summary>Customize languages, Doc name &amp; layout preview</summary>
+              <div class="disclosure-body">
+                <div class="lang-flow">
+                  <div class="field">
+                    <label for="lang-source">Source language</label>
+                    <select id="lang-source"></select>
+                    <input id="lang-source-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                  </div>
+                  <div class="field">
+                    <label for="lang-target1">Primary translation</label>
+                    <select id="lang-target1"></select>
+                    <input id="lang-target1-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                  </div>
+                  <div class="field">
+                    <label for="lang-target2">Second translation</label>
+                    <select id="lang-target2"></select>
+                    <input id="lang-target2-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                  </div>
+                  <div class="field">
+                    <label for="lang-explanation">Explanation</label>
+                    <select id="lang-explanation"></select>
+                    <input id="lang-explanation-custom" class="custom-lang" type="text" placeholder="Custom language…" maxlength="40" hidden>
+                  </div>
+                </div>
+
+                <div id="new-doc-name-row" class="field doc-name-field">
+                  <label for="doc-name">Google Doc title</label>
+                  <input id="doc-name" type="text" maxlength="120" autocomplete="off">
+                </div>
+
+                <div class="doc-preview-card" aria-label="Google Doc table preview">
+                  <div class="preview-meta">
+                    <span class="preview-label">Document layout</span>
+                    <span id="lang-preview" class="preview-ocr"></span>
+                  </div>
+                  <div id="doc-mini-preview" class="mini-doc"></div>
+                </div>
+              </div>
+            </details>
+          </form>
+
+          <div id="doc-selector" class="sr-only" hidden>
+            <select id="active-doc" aria-label="Active connected Google Doc"></select>
           </div>
-          <output id="provider-result" class="banner-output"></output>
-        </form>
+
+          <details id="google-deployment" class="disclosure">
+            <summary>Connect an existing Apps Script deployment manually</summary>
+            <form id="google-form" class="manual-grid">
+              <div class="field">
+                <label for="deployment">Deployment URL</label>
+                <input id="deployment" type="url" placeholder="https://script.google.com/macros/s/…/exec" required>
+              </div>
+              <div class="field">
+                <label for="write-token">Write token</label>
+                <input id="write-token" type="password" autocomplete="off" required>
+              </div>
+              <div class="actions">
+                <button type="submit">Connect deployment</button>
+              </div>
+            </form>
+          </details>
+        </div>
+        <output id="google-result" class="banner-output"></output>
       </section>
 
-      <section class="panel" aria-labelledby="capture-title">
-        <div class="panel-head compact">
-          <h2 id="capture-title">Capture queue</h2>
-        </div>
-        <p class="hint">Click the toolbar icon on any video tab to capture the active subtitle or frame.</p>
-        <dl id="queue" class="queue" aria-label="Capture queue counts" hidden>
-          <div><dt>Queued</dt><dd id="queued-count">0</dd></div>
-          <div><dt>Processing</dt><dd id="processing-count">0</dd></div>
-          <div><dt>Awaiting upload</dt><dd id="pending-count">0</dd></div>
-          <div><dt>Failed</dt><dd id="failed-count">0</dd></div>
-        </dl>
-        <p id="capture-result" class="feedback" role="status"></p>
-        <p id="queue-status" class="feedback" role="status"></p>
-        <div class="actions">
-          <button id="refresh" class="secondary" type="button">Refresh</button>
-          <button id="retry" class="secondary" type="button">Retry queued work</button>
-        </div>
-        <output id="queue-result" class="banner-output"></output>
-      </section>
-    </div>
+      <div id="lower-grid" class="lower-grid">
+        <section id="provider-panel" class="section-block" aria-labelledby="provider-title">
+          <div class="section-head compact">
+            <h2 id="provider-title">AI provider</h2>
+          </div>
+          <form id="provider-form">
+            <div id="provider-choice" class="field">
+              <label for="provider">Provider</label>
+              <select id="provider"><option value="codex">Codex CLI</option><option value="gemini">Gemini API</option></select>
+            </div>
+            <p id="codex-help" class="hint">Sign in with <code>codex login</code> if you haven’t already.</p>
+            <div id="gemini-help" hidden>
+              <p id="gemini-state" class="hint" role="status"></p>
+              <div id="gemini-key-entry" class="field">
+                <label for="gemini-key">Gemini API key</label>
+                <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from Google AI Studio">
+                <div class="links">
+                  <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Get API key</a>
+                  <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a>
+                </div>
+              </div>
+            </div>
+            <div class="actions">
+              <button id="connect-provider" type="submit">Connect provider</button>
+              <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
+              <button id="cancel-gemini-key" class="ghost" type="button" hidden>Cancel</button>
+            </div>
+            <output id="provider-result" class="banner-output"></output>
+          </form>
+        </section>
+
+        <section id="capture-panel" class="section-block" aria-labelledby="capture-title">
+          <div class="section-head compact">
+            <h2 id="capture-title">Capture queue</h2>
+          </div>
+          <dl id="queue" class="queue" aria-label="Capture queue counts" hidden>
+            <div><dt>Queued</dt><dd id="queued-count">0</dd></div>
+            <div><dt>Processing</dt><dd id="processing-count">0</dd></div>
+            <div><dt>Awaiting upload</dt><dd id="pending-count">0</dd></div>
+            <div id="needs-doc-stat" hidden><dt>Needs Doc</dt><dd id="needs-doc-count">0</dd></div>
+            <div><dt>Failed</dt><dd id="failed-count">0</dd></div>
+          </dl>
+          <p id="capture-result" class="feedback" role="status"></p>
+          <p id="queue-status" class="feedback" role="status"></p>
+          <div class="actions">
+            <button id="refresh" class="secondary" type="button">Refresh</button>
+            <button id="retry" class="secondary" type="button">Retry queued work</button>
+          </div>
+          <output id="queue-result" class="banner-output"></output>
+        </section>
+      </div>
+    </main>
   </div>
   <script type="module" src="setup-options.js"></script>
 </body>

@@ -11,17 +11,7 @@ See [project status](PROJECT_STATUS.md) for release scope and verified platforms
 3. Connect an existing Apps Script deployment with its `/exec` URL and write token. With a build configured with a Google Web OAuth client, use **Sign in with Google** to create a new Doc and deployment in Chrome or Brave. See the [browser OAuth setup guide](extension/README.md#configure-browser-oauth).
 4. On a video tab, click the Browser Edition toolbar button. The options page shows queued work and provides a retry button. Settings and queued captures are stored in the browser profile. Leave the extension installed until queued entries are saved.
 
-Run `npm ci` and `npm run build:browser` to build the unpacked Browser Edition in `dist/french-scene-capture-browser`. Use a separate browser profile to test it alongside the desktop edition if you want to keep capture shortcuts and queues separate.
-
-## Browser setup with the desktop companion
-
-1. Build the extension with `npm ci` and `npm run build:extension`, or unpack the extension artifact from CI. In Chrome or Brave, open the extensions page, enable Developer mode, and load the `extension` directory.
-2. Extract the full desktop companion archive for your OS. In the extracted `desktop` directory, run `./desktop --install` (`.\desktop.exe --install` in Windows PowerShell). Keep the entire folder, including `_internal`, in place after registration. If you built the companion locally, run `./dist/desktop/desktop --install` from the repository root (`.\dist\desktop\desktop.exe --install` in PowerShell). PyInstaller's `build/desktop` directory contains intermediate files. For a Linux or macOS source checkout, you can also install Python 3 and Pillow and run `python3 tools/install-companion.py`.
-3. Open the extension options. Choose local Codex sign-in or connect a Gemini API key. Create and connect a Google Doc, or connect an existing Apps Script deployment. Click the extension toolbar button on a web video to try a capture. You can also assign the capture command a browser shortcut in the extensions keyboard shortcuts page.
-
-The extension reads the current subtitle if available. Otherwise it grabs the current HTML video frame or crops a browser tab screenshot to the player. Bundled French OCR runs on the local image. Clear subtitle text goes to the AI provider as text. If recognition is unclear, the selected AI provider analyzes the cropped frame. Some protected players return blank frames.
-
-First-run Google provisioning requires a Google Cloud Desktop OAuth client. You can add the client to an installed companion. It can resume after authorization, and a user can always connect a compatible existing deployment. See the [extension setup guide](extension/README.md).
+Run `npm ci` and `npm run build:browser` to build the unpacked Browser Edition in `dist/french-scene-capture-browser`. To build with Google Sign-in enabled, set `SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID` before running `npm run build:browser` (outputs `dist/french-scene-capture-browser-google`).
 
 ## Connect a manually deployed Google Docs receiver
 
@@ -66,6 +56,6 @@ npm run build:browser
 node tests/test_browser_only.mjs
 ```
 
-The Chromium test uses Node.js 22 and synthetic local video. Build a desktop package on the target OS with Python 3, Pillow, and PyInstaller installed, then run `python tools/build-companion.py` and `python tests/smoke_packaged.py`.
+The Chromium tests use Node.js 20+ and synthetic local video.
 
 [CONTEXT.md](CONTEXT.md), [HANDOFF.md](HANDOFF.md), [backups/](backups/), and [upgrade/](upgrade/) record earlier versions and deployment history. Use the root client and receiver for setup.

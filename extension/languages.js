@@ -26,6 +26,66 @@ export const LANGUAGE_CATALOG = Object.freeze([
 
 const byCode = new Map(LANGUAGE_CATALOG.map(item => [item.code, item]));
 const rtlCustomPattern = /^(?:arabic|hebrew|persian|farsi|urdu|pashto|yiddish|syriac|dhivehi|ar|he|fa|ur)$/i;
+const iso3ToCode = {
+  fra: 'fr', fre: 'fr', eng: 'en', ara: 'ar', spa: 'es', deu: 'de', ger: 'de',
+  ita: 'it', por: 'pt', jpn: 'ja', kor: 'ko', zho: 'zh', chi: 'zh', cmn: 'zh',
+  rus: 'ru', tur: 'tr', nld: 'nl', dut: 'nl', heb: 'he', fas: 'fa', per: 'fa', urd: 'ur'
+};
+const ignoredDetected = new Set(['auto', 'unknown', 'und', 'none', 'n/a', 'other', 'mixed']);
+
+export function normalizeDetectedLanguage(value) {
+  const raw = typeof value === 'string' ? value.trim() : '';
+  if (!raw) return '';
+  const lower = raw.toLowerCase();
+  if (ignoredDetected.has(lower)) return '';
+  if (byCode.has(lower)) return lower;
+  if (iso3ToCode[lower]) return iso3ToCode[lower];
+  const baseTag = lower.split(/[-_]/)[0];
+  if (byCode.has(baseTag)) return baseTag;
+  if (iso3ToCode[baseTag]) return iso3ToCode[baseTag];
+  const byLabel = LANGUAGE_CATALOG.find(item => item.label.toLowerCase() === lower);
+  if (byLabel) return byLabel.code;
+  const sanitized = raw.replace(/[\r\n\t]+/g, ' ').replace(/\s+/g, ' ').slice(0, 40);
+  return sanitized && !ignoredDetected.has(sanitized.toLowerCase()) ? sanitized : '';
+}
+
+export function findMatchingConfig(configs, docs, detectedLang, activeConfigId = '') {
+  const detected = normalizeDetectedLanguage(detectedLang);
+  if (!detected || !Array.isArray(configs) || !configs.length) return {match: null, reason: 'none'};
+  const docIds = new Set((Array.isArray(docs) ? docs : []).map(item => item.id));
+  const target = detected.toLowerCase();
+  const exact = configs.filter(cfg => normalizeLanguages(cfg.languages).source.toLowerCase() === target);
+  if (exact.length) {
+    const activeExact = exact.find(cfg => cfg.id === activeConfigId && cfg.docId && docIds.has(cfg.docId));
+    if (activeExact) return {match: activeExact, reason: 'exact'};
+    const connectedExact = exact.find(cfg => cfg.docId && docIds.has(cfg.docId));
+    if (connectedExact) return {match: connectedExact, reason: 'exact'};
+    const activeUnconnected = exact.find(cfg => cfg.id === activeConfigId);
+    return {match: activeUnconnected || exact[0], reason: 'exact_unconnected'};
+  }
+  const autoMatches = configs.filter(cfg => normalizeLanguages(cfg.languages).source === 'auto');
+  const connectedAuto = autoMatches.find(cfg => cfg.id === activeConfigId && cfg.docId && docIds.has(cfg.docId)) ||
+    autoMatches.find(cfg => cfg.docId && docIds.has(cfg.docId));
+  if (connectedAuto) return {match: connectedAuto, reason: 'auto'};
+  return {match: null, reason: 'no_workspace'};
+}
+
+export function suggestedLanguagesForDetected(detectedLang, baseLanguages) {
+  const source = normalizeDetectedLanguage(detectedLang);
+  const base = normalizeLanguages(baseLanguages);
+  if (!source) return base;
+  const srcLower = source.toLowerCase();
+  let target1 = base.target1;
+  let target2 = base.target2;
+  if (target1.toLowerCase() === srcLower) {
+    target1 = (target2 && target2.toLowerCase() !== srcLower) ? target2 : (srcLower === 'en' ? 'ar' : 'en');
+  }
+  if (target2 && (target2.toLowerCase() === srcLower || target2.toLowerCase() === target1.toLowerCase())) {
+    target2 = '';
+  }
+  const explanation = base.explanation === base.source ? source : base.explanation;
+  return normalizeLanguages({source, target1, target2, explanation});
+}
 
 function cleanLanguage(value, {allowEmpty = false, allowAuto = false, allowSource = false} = {}) {
   const raw = typeof value === 'string' ? value.trim() : '';
@@ -142,9 +202,10 @@ export function buildPrompts(input) {
   const schema = {
     type: 'object',
     additionalProperties: false,
-    required: ['found', ...fields],
+    required: ['found', 'detected_language', ...fields],
     properties: {
       found: {type: 'boolean'},
+      detected_language: {type: 'string'},
       ...Object.fromEntries(fields.map(name => [name, {type: 'string'}]))
     }
   };
@@ -158,8 +219,8 @@ export function buildPrompts(input) {
   }
   const sourceNote = spec.config.source === 'auto'
     ? 'Keep the source text faithfully in its original language, preserving accents and punctuation.'
-    : `The source text is in ${spec.sourceLabel}. Preserve its words, accents and punctuation faithfully.`;
-  const instructions = `${sourceNote} Return expression (the original text), ${parts.join(', ')}, and found.`;
+    : `Preserve the visible source text faithfully in its original language, accents and punctuation (expected ${spec.sourceLabel}, but transcribe whatever language is actually shown).`;
+  const instructions = `${sourceNote} Return expression (the original text), detected_language (ISO 639-1 code such as "fr", "en", "de", "es", "ja", or language name if not listed, of the original expression), ${parts.join(', ')}, and found.`;
   return {
     spec,
     fields,

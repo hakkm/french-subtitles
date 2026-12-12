@@ -2,13 +2,22 @@ import {browserOnly} from './capture-client.js';
 import {translate} from './browser-gemini.js';
 import {docUrl, googleSetupState, provisionGoogle} from './browser-google-setup.js';
 import {captureSource, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
-import {languageSpec, normalizeLanguages, toUploadPayload} from './languages.js';
+import {findMatchingConfig, languageInfo, languageSpec, normalizeDetectedLanguage, normalizeLanguages, suggestedLanguagesForDetected, toUploadPayload} from './languages.js';
 
 const local = chrome.storage.local;
 const jobPrefix = 'sceneJob:';
 const alarm = 'scene-queue';
+const DEFAULT_SETTINGS = Object.freeze({autoDetectSource: true, autoCreateDocs: true});
 let active;
 let running;
+
+function normalizeSettings(input) {
+  const value = input && typeof input === 'object' ? input : {};
+  return {
+    autoDetectSource: value.autoDetectSource !== false,
+    autoCreateDocs: value.autoCreateDocs !== false
+  };
+}
 
 function sameLanguages(a, b) {
   const x = normalizeLanguages(a);
@@ -18,8 +27,9 @@ function sameLanguages(a, b) {
 }
 
 async function loadState() {
-  const {sceneDocs, sceneActiveDocId, sceneDeployment, sceneLanguages, sceneConfigs, sceneActiveConfigId} =
-    await local.get(['sceneDocs', 'sceneActiveDocId', 'sceneDeployment', 'sceneLanguages', 'sceneConfigs', 'sceneActiveConfigId']);
+  const {sceneDocs, sceneActiveDocId, sceneDeployment, sceneLanguages, sceneConfigs, sceneActiveConfigId, sceneSettings} =
+    await local.get(['sceneDocs', 'sceneActiveDocId', 'sceneDeployment', 'sceneLanguages', 'sceneConfigs', 'sceneActiveConfigId', 'sceneSettings']);
+  const settings = normalizeSettings(sceneSettings);
   let docs = Array.isArray(sceneDocs) ? sceneDocs.filter(item => item && item.id && item.endpoint && item.key) : [];
   if (!docs.length && sceneDeployment?.endpoint && sceneDeployment?.key) {
     const languages = normalizeLanguages(sceneDeployment.languages || sceneLanguages);
@@ -52,7 +62,7 @@ async function loadState() {
   const activeConfig = configs.find(item => item.id === sceneActiveConfigId) || configs[0];
   const activeDoc = (activeConfig.docId && docs.find(item => item.id === activeConfig.docId)) ||
     docs.find(item => item.id === sceneActiveDocId) || docs[0] || null;
-  return {docs, configs, activeConfig, activeDoc};
+  return {docs, configs, activeConfig, activeDoc, settings};
 }
 
 function publicDocs(docs) {
@@ -89,6 +99,55 @@ async function jobs() {
     .map(([key, job]) => ({key, job})).sort((a, b) => a.job.created - b.job.created);
 }
 
+function buildWaitingSummary(allJobs) {
+  const groups = new Map();
+  for (const {key, job} of allJobs) {
+    if (job.state !== 'needs_doc') continue;
+    const lang = normalizeDetectedLanguage(job.detectedLanguage) || 'unknown';
+    let group = groups.get(lang);
+    if (!group) {
+      group = {
+        language: lang,
+        label: lang === 'unknown' ? 'Unknown language' : (languageInfo(lang)?.label || lang),
+        count: 0,
+        samples: [],
+        jobIds: []
+      };
+      groups.set(lang, group);
+    }
+    group.count++;
+    group.jobIds.push(key.slice(jobPrefix.length));
+    const expr = typeof job.row?.expression === 'string' ? job.row.expression.trim() : '';
+    if (expr && group.samples.length < 3 && !group.samples.includes(expr)) {
+      group.samples.push(expr.slice(0, 80));
+    }
+  }
+  return [...groups.values()];
+}
+
+async function promoteWaitingJobs(docs, configs, activeConfig) {
+  let promoted = 0;
+  for (const {key, job} of await jobs()) {
+    if (job.state !== 'needs_doc') continue;
+    const {match} = findMatchingConfig(configs, docs, job.detectedLanguage, activeConfig.id);
+    if (!match || !match.docId || !docs.some(d => d.id === match.docId)) continue;
+    const targetLanguages = normalizeLanguages(match.languages);
+    if (sameLanguages(job.languages, targetLanguages) && job.row) {
+      await local.set({[key]: {...job, state: 'pending', docId: match.docId, configId: match.id,
+        languages: targetLanguages, blocked: false, after: 0}});
+      promoted++;
+    } else if (job.row?.expression) {
+      const next = {...job, state: 'queued', input: {text: job.row.expression},
+        languages: targetLanguages, docId: match.docId, configId: match.id,
+        assignedDocId: match.docId, blocked: false, after: 0};
+      delete next.row;
+      await local.set({[key]: next});
+      promoted++;
+    }
+  }
+  return promoted;
+}
+
 function runQueue() {
   if (running) return running;
   running = processQueue().catch(() => local.set({sceneUpload: {
@@ -100,23 +159,127 @@ function runQueue() {
   return running;
 }
 
+async function autoCreateDocForLanguage(detected, docs, configs, activeConfig, activeDoc, verifiedByEndpoint) {
+  const hostDoc = activeDoc || docs[0];
+  if (!hostDoc) return null;
+  const newLanguages = suggestedLanguagesForDetected(detected, activeConfig.languages);
+  const newSpec = languageSpec(newLanguages);
+  let statusInfo = verifiedByEndpoint.get(hostDoc.endpoint);
+  if (!statusInfo || statusInfo.layout < newSpec.minLayoutVersion) {
+    const status = await receiverStatus(hostDoc.endpoint, newSpec.minLayoutVersion);
+    statusInfo = {layout: status.layout_version, multiDoc: status.multi_doc === true};
+    verifiedByEndpoint.set(hostDoc.endpoint, statusInfo);
+  }
+  if (!statusInfo.multiDoc) return null;
+  const created = await receiverPost(hostDoc.endpoint, {
+    token: hostDoc.key,
+    create_doc: true,
+    title: newSpec.docTitle
+  }, newSpec.minLayoutVersion);
+  if (typeof created?.document_id !== 'string' || !/^[\w-]+$/.test(created.document_id)) return null;
+  const newDoc = {
+    id: crypto.randomUUID(),
+    name: newSpec.docTitle,
+    endpoint: hostDoc.endpoint,
+    key: hostDoc.key,
+    documentId: created.document_id,
+    languages: newLanguages
+  };
+  docs.push(newDoc);
+  let targetConfig = configs.find(c =>
+    normalizeLanguages(c.languages).source.toLowerCase() === newLanguages.source.toLowerCase() && !c.docId);
+  if (targetConfig) {
+    targetConfig.languages = newLanguages;
+    targetConfig.docId = newDoc.id;
+  } else {
+    targetConfig = {id: crypto.randomUUID(), languages: newLanguages, docId: newDoc.id};
+    configs.push(targetConfig);
+  }
+  await local.set({sceneDocs: docs, sceneConfigs: configs});
+  return {doc: newDoc, config: targetConfig, languages: newLanguages};
+}
+
 async function processQueue() {
   const {sceneGeminiKey} = await local.get('sceneGeminiKey');
-  const {docs, activeConfig, activeDoc} = await loadState();
+  const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
   const verifiedByEndpoint = new Map();
   const now = Date.now();
   for (const {key, job} of await jobs()) {
-    if (job.state === 'failed' || job.blocked || job.after > now) continue;
-    const jobLanguages = normalizeLanguages(job.languages || activeConfig.languages);
-    const spec = languageSpec(jobLanguages);
+    if (job.state === 'failed' || job.state === 'needs_doc' || job.blocked || job.after > now) continue;
+    let jobLanguages = normalizeLanguages(job.languages || activeConfig.languages);
     if (job.state === 'queued') {
       if (!sceneGeminiKey) continue;
       active = key;
       try {
-        const row = await translate(sceneGeminiKey, job.input, jobLanguages);
+        let row = await translate(sceneGeminiKey, job.input, jobLanguages);
         if (!row) {
           await finish(key, 'no_text');
           continue;
+        }
+        const detected = normalizeDetectedLanguage(row.detectedLanguage) || normalizeDetectedLanguage(job.detectedLanguage);
+        if (detected) job.detectedLanguage = detected;
+        if (settings.autoDetectSource && !job.assignedDocId && detected && docs.length) {
+          const {match} = findMatchingConfig(configs, docs, detected, activeConfig.id);
+          if (match && match.docId && docs.some(d => d.id === match.docId)) {
+            const matchedLanguages = normalizeLanguages(match.languages);
+            if (!sameLanguages(jobLanguages, matchedLanguages)) {
+              // Persist extracted text before re-translating so a transient retry never loses the expression.
+              job.input = {text: row.expression};
+              job.languages = matchedLanguages;
+              job.docId = match.docId;
+              job.configId = match.id;
+              job.assignedDocId = match.docId;
+              row = await translate(sceneGeminiKey, {text: row.expression}, matchedLanguages);
+              if (!row) {
+                await finish(key, 'no_text');
+                continue;
+              }
+            }
+            jobLanguages = matchedLanguages;
+            job.docId = match.docId;
+            job.configId = match.id;
+          } else {
+            let autoCreated = null;
+            if (settings.autoCreateDocs) {
+              try {
+                autoCreated = await autoCreateDocForLanguage(
+                  detected, docs, configs, activeConfig, activeDoc, verifiedByEndpoint);
+              } catch {
+                autoCreated = null;
+              }
+            }
+            if (autoCreated) {
+              const matchedLanguages = autoCreated.languages;
+              if (!sameLanguages(jobLanguages, matchedLanguages)) {
+                job.input = {text: row.expression};
+                job.languages = matchedLanguages;
+                job.docId = autoCreated.doc.id;
+                job.configId = autoCreated.config.id;
+                job.assignedDocId = autoCreated.doc.id;
+                row = await translate(sceneGeminiKey, {text: row.expression}, matchedLanguages);
+                if (!row) {
+                  await finish(key, 'no_text');
+                  continue;
+                }
+              }
+              jobLanguages = matchedLanguages;
+              job.docId = autoCreated.doc.id;
+              job.configId = autoCreated.config.id;
+            } else {
+              job.row = row;
+              job.languages = jobLanguages;
+              job.docId = '';
+              job.state = 'needs_doc';
+              delete job.input;
+              delete job.after;
+              const label = languageInfo(detected)?.label || detected;
+              await local.set({
+                [key]: job,
+                sceneLatest: {outcome: 'needs_doc', language: detected, label}
+              });
+              continue;
+            }
+          }
         }
         job.row = row;
         job.languages = jobLanguages;
@@ -134,17 +297,23 @@ async function processQueue() {
         active = undefined;
       }
     }
+    const spec = languageSpec(jobLanguages);
     const targetDoc = (job.docId && docs.find(item => item.id === job.docId)) || activeDoc;
     if (!targetDoc) continue;
     try {
-      const verifiedLayout = verifiedByEndpoint.get(targetDoc.endpoint) || 0;
-      if (verifiedLayout < spec.minLayoutVersion) {
+      const verified = verifiedByEndpoint.get(targetDoc.endpoint);
+      if (!verified || verified.layout < spec.minLayoutVersion) {
         const status = await receiverStatus(targetDoc.endpoint, spec.minLayoutVersion);
-        verifiedByEndpoint.set(targetDoc.endpoint, status.layout_version);
+        verifiedByEndpoint.set(targetDoc.endpoint, {layout: status.layout_version, multiDoc: status.multi_doc === true});
       }
       const payload = toUploadPayload(job.row, jobLanguages);
-      await receiverPost(targetDoc.endpoint, {...payload, token: targetDoc.key,
-        capture_id: key.slice(jobPrefix.length), source: job.source}, spec.minLayoutVersion);
+      await receiverPost(targetDoc.endpoint, {
+        ...payload,
+        ...(targetDoc.documentId ? {document_id: targetDoc.documentId} : {}),
+        token: targetDoc.key,
+        capture_id: key.slice(jobPrefix.length),
+        source: job.source
+      }, spec.minLayoutVersion);
       await finish(key, 'saved');
     } catch (error) {
       await local.set({[key]: {...job, blocked: !error.retryable, after: Date.now() + 60000}, sceneUpload: {
@@ -167,14 +336,26 @@ async function finish(key, outcome) {
   await local.remove(key);
 }
 
-export async function enqueueBrowser({input, source}) {
+export async function enqueueBrowser({input, source, trackLang = ''}) {
   const {sceneGeminiKey} = await local.get('sceneGeminiKey');
   if (!sceneGeminiKey) throw new Error('Connect Gemini in the extension options first.');
-  const {activeConfig, activeDoc} = await loadState();
+  const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
+  const detectedHint = settings.autoDetectSource ? normalizeDetectedLanguage(trackLang) : '';
+  let targetConfig = activeConfig;
+  let targetDocId = activeConfig.docId || activeDoc?.id || '';
+  if (detectedHint && docs.length) {
+    const {match} = findMatchingConfig(configs, docs, detectedHint, activeConfig.id);
+    if (match && match.docId && docs.some(d => d.id === match.docId)) {
+      targetConfig = match;
+      targetDocId = match.docId;
+    }
+  }
   const id = crypto.randomUUID().replaceAll('-', '');
   await local.set({[jobPrefix + id]: {state: 'queued', input,
-    languages: normalizeLanguages(activeConfig.languages),
-    docId: activeConfig.docId || activeDoc?.id || '',
+    languages: normalizeLanguages(targetConfig.languages),
+    docId: targetDocId,
+    configId: targetConfig.id,
+    detectedLanguage: detectedHint,
     source: captureSource(source), created: Date.now()}});
   await chrome.alarms.create(alarm, {delayInMinutes: 1});
   void runQueue();
@@ -187,7 +368,8 @@ async function activateDeployment(deployment, targetConfigId = '') {
   const languages = normalizeLanguages(deployment.languages || activeConfig.languages);
   const name = (typeof deployment.name === 'string' && deployment.name.trim().slice(0, 120)) ||
     languageSpec(languages).docTitle;
-  const existing = docs.find(item => item.endpoint === deployment.endpoint);
+  const existing = docs.find(item =>
+    item.endpoint === deployment.endpoint && (item.documentId || '') === (deployment.documentId || ''));
   let savedDoc;
   if (existing) {
     savedDoc = {...existing, ...deployment, name, languages,
@@ -220,6 +402,7 @@ async function activateDeployment(deployment, targetConfigId = '') {
   }
   await persistActive(docs, configs, targetConfig);
   await local.remove('sceneUpload');
+  await promoteWaitingJobs(docs, configs, targetConfig);
   for (const {key, job} of await jobs()) {
     if (job.state === 'pending' && (!job.docId || job.docId === savedDoc.id)) {
       await local.set({[key]: {...job, blocked: false, after: 0}});
@@ -232,19 +415,28 @@ async function activateDeployment(deployment, targetConfigId = '') {
 async function command(request) {
   const {sceneGeminiKey, sceneLatest, sceneUpload} =
     await local.get(['sceneGeminiKey', 'sceneLatest', 'sceneUpload']);
-  const {docs, configs, activeConfig, activeDoc} = await loadState();
+  const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
   const languages = normalizeLanguages(activeConfig.languages);
   const spec = languageSpec(languages);
   switch (request.operation) {
     case 'status': {
-      const queue = {queued: 0, processing: 0, pending: 0, failed: 0};
-      for (const {key, job} of await jobs()) queue[key === active ? 'processing' : job.state]++;
+      const allJobs = await jobs();
+      const queue = {queued: 0, processing: 0, pending: 0, needs_doc: 0, failed: 0};
+      for (const {key, job} of allJobs) {
+        const bucket = key === active ? 'processing' : job.state;
+        if (bucket in queue) queue[bucket]++;
+      }
       return {...await googleSetupState(activeDoc), provider: 'gemini', geminiConnected: Boolean(sceneGeminiKey),
         googleConnected: Boolean(activeDoc), docs: publicDocs(docs), activeDocId: activeDoc?.id || '',
-        configs, activeConfigId: activeConfig.id,
-        languages, queue, latest: sceneLatest,
+        configs, activeConfigId: activeConfig.id, settings,
+        languages, queue, waitingByLanguage: buildWaitingSummary(allJobs), latest: sceneLatest,
         upload: sceneUpload || (queue.pending && !activeDoc
           ? {message: 'Connect Google Docs to upload queued captures.'} : null)};
+    }
+    case 'set_settings': {
+      const next = normalizeSettings({...settings, ...request.settings});
+      await local.set({sceneSettings: next});
+      return {settings: next};
     }
     case 'save_config': {
       const next = normalizeLanguages(request.languages);
@@ -258,6 +450,7 @@ async function command(request) {
         configs.push(target);
       }
       await persistActive(docs, configs, target);
+      if (target.docId && await promoteWaitingJobs(docs, configs, target)) void runQueue();
       return {config: target, configs, activeConfigId: target.id, languages: next, activeDocId: target.docId};
     }
     case 'select_config': {
@@ -275,8 +468,56 @@ async function command(request) {
       const active = target.id === activeConfig.id ? target : activeConfig;
       const doc = await persistActive(docs, configs, active);
       await local.remove('sceneUpload');
+      if (target.docId) await promoteWaitingJobs(docs, configs, active);
       void runQueue();
       return {configs, activeConfigId: active.id, activeDocId: doc?.id || ''};
+    }
+    case 'assign_waiting': {
+      const targetLang = normalizeDetectedLanguage(request.language) || (request.language === 'unknown' ? 'unknown' : '');
+      const chosenDoc = docs.find(item => item.id === request.docId);
+      if (!targetLang || !chosenDoc) throw new Error('Choose a connected Google Doc for the waiting captures.');
+      const docConfig = configs.find(c => c.docId === chosenDoc.id);
+      const targetLanguages = normalizeLanguages(docConfig?.languages || chosenDoc.languages || activeConfig.languages);
+      let assigned = 0;
+      for (const {key, job} of await jobs()) {
+        if (job.state !== 'needs_doc') continue;
+        const jobLang = normalizeDetectedLanguage(job.detectedLanguage) || 'unknown';
+        if (jobLang.toLowerCase() !== targetLang.toLowerCase()) continue;
+        if (sameLanguages(job.languages, targetLanguages) && job.row) {
+          await local.set({[key]: {...job, state: 'pending', docId: chosenDoc.id, assignedDocId: chosenDoc.id,
+            languages: targetLanguages, blocked: false, after: 0}});
+          assigned++;
+        } else if (job.row?.expression) {
+          const next = {...job, state: 'queued', input: {text: job.row.expression},
+            languages: targetLanguages, docId: chosenDoc.id, assignedDocId: chosenDoc.id,
+            blocked: false, after: 0};
+          delete next.row;
+          await local.set({[key]: next});
+          assigned++;
+        }
+      }
+      if (assigned) {
+        await local.remove('sceneUpload');
+        void runQueue();
+      }
+      return {assigned, docName: chosenDoc.name};
+    }
+    case 'discard_waiting': {
+      const targetLang = normalizeDetectedLanguage(request.language) || (request.language === 'unknown' ? 'unknown' : '');
+      if (!targetLang) throw new Error('Specify a language to discard.');
+      let discarded = 0;
+      for (const {key, job} of await jobs()) {
+        if (job.state !== 'needs_doc') continue;
+        const jobLang = normalizeDetectedLanguage(job.detectedLanguage) || 'unknown';
+        if (jobLang.toLowerCase() !== targetLang.toLowerCase()) continue;
+        await local.remove(key);
+        discarded++;
+      }
+      if (discarded && sceneLatest?.outcome === 'needs_doc' &&
+        (sceneLatest.language || '').toLowerCase() === targetLang.toLowerCase()) {
+        await local.remove('sceneLatest');
+      }
+      return {discarded};
     }
     case 'delete_config': {
       if (configs.length <= 1) throw new Error('Keep at least one language configuration.');

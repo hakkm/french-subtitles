@@ -23,10 +23,23 @@ let connectedDocs = [];
 let activeDocId = '';
 let savedConfigs = [];
 let activeConfigId = '';
+let waitingByLanguage = [];
 let editingConfigId = '';
 let creatingNewConfig = false;
 let editorOpen = false;
 let docNameEdited = false;
+let wasSetupMode = null;
+let currentTab = 'home';
+let sawQueueActivity = false;
+
+function setActiveTab(tab) {
+  currentTab = tab === 'advanced' ? 'advanced' : 'home';
+  document.body.dataset.tab = currentTab;
+  get('tab-home').classList.toggle('is-active', currentTab === 'home');
+  get('tab-home').setAttribute('aria-pressed', String(currentTab === 'home'));
+  get('tab-advanced').classList.toggle('is-active', currentTab === 'advanced');
+  get('tab-advanced').setAttribute('aria-pressed', String(currentTab === 'advanced'));
+}
 
 async function call(operation, fields = {}) {
   const reply = await captureRequest({operation, ...fields});
@@ -57,27 +70,16 @@ function configSummary(languages) {
 function renderLangBadges(languages) {
   const cfg = normalizeLanguages(languages);
   const wrap = document.createElement('div');
-  wrap.className = 'lang-badges';
-  const tag = text => {
-    const span = document.createElement('span');
-    span.className = 'lang-tag';
-    span.textContent = text;
-    return span;
-  };
-  const arrow = document.createElement('span');
-  arrow.className = 'lang-arrow';
-  arrow.textContent = ' → ';
-  wrap.append(tag(langLabel(cfg.source)), arrow, tag(langLabel(cfg.target1)));
-  if (cfg.target2) {
-    const plus = document.createElement('span');
-    plus.className = 'lang-arrow';
-    plus.textContent = ' + ';
-    wrap.append(plus, tag(langLabel(cfg.target2)));
-  }
+  wrap.className = 'lang-summary';
+  const pair = document.createElement('span');
+  pair.className = 'lang-pair';
+  const targets = [langLabel(cfg.target1), cfg.target2 ? langLabel(cfg.target2) : ''].filter(Boolean).join(' + ');
+  pair.textContent = `${langLabel(cfg.source)} → ${targets}`;
+  wrap.append(pair);
   if (cfg.explanation) {
     const note = document.createElement('span');
-    note.className = 'lang-note';
-    note.textContent = `(${langLabel(cfg.explanation)} notes)`;
+    note.className = 'lang-meta';
+    note.textContent = `${langLabel(cfg.explanation)} notes`;
     wrap.append(note);
   }
   return wrap;
@@ -200,9 +202,9 @@ function loadConfigIntoForm(config, isNew = false) {
   for (const field of langIds) setLanguageField(field, langs[field]);
   docNameEdited = false;
   get('config-editor-title').textContent = isNew
-    ? 'Add a new workspace'
-    : `Edit workspace: ${configSummary(langs)}`;
-  get('save-languages').textContent = isNew ? 'Add workspace' : 'Save workspace';
+    ? 'Add a notebook'
+    : `Edit notebook: ${configSummary(langs)}`;
+  get('save-languages').textContent = isNew ? 'Add notebook' : 'Save notebook';
   if (connectedDocs.length > 0) {
     get('lang-doc').value = isNew ? '' : (config?.docId || '');
   }
@@ -221,13 +223,13 @@ function renderConfigsTable() {
     const statusTd = document.createElement('td');
     if (isActive) {
       const pill = document.createElement('span');
-      pill.className = 'active-pill';
+      pill.className = 'active-label';
       pill.textContent = 'Active';
       statusTd.append(pill);
     } else {
       const useBtn = document.createElement('button');
       useBtn.type = 'button';
-      useBtn.className = 'secondary';
+      useBtn.className = 'ghost';
       useBtn.textContent = 'Use';
       useBtn.addEventListener('click', () => {
         void submit(useBtn, 'languages-result', async () => {
@@ -235,7 +237,7 @@ function renderConfigsTable() {
           const saved = normalizeLanguages(reply.languages || config.languages);
           await chrome.storage.local.set({sceneLanguages: saved});
           loadConfigIntoForm({...config, languages: saved}, false);
-          return `Active workspace: ${configSummary(saved)}.`;
+          return `Active notebook: ${configSummary(saved)}.`;
         });
       });
       statusTd.append(useBtn);
@@ -294,7 +296,7 @@ function renderConfigsTable() {
     wrap.className = 'row-actions';
     const editBtn = document.createElement('button');
     editBtn.type = 'button';
-    editBtn.className = 'secondary';
+    editBtn.className = 'ghost';
     editBtn.textContent = 'Edit';
     editBtn.addEventListener('click', () => {
       loadConfigIntoForm(config, false);
@@ -311,7 +313,7 @@ function renderConfigsTable() {
         void submit(removeBtn, 'languages-result', async () => {
           const reply = await call('delete_config', {configId: config.id});
           if (reply.languages) await chrome.storage.local.set({sceneLanguages: normalizeLanguages(reply.languages)});
-          return 'Workspace removed.';
+          return 'Notebook removed.';
         });
       });
       wrap.append(removeBtn);
@@ -319,6 +321,114 @@ function renderConfigsTable() {
     actionsTd.append(wrap);
     tr.append(actionsTd);
     tbody.append(tr);
+  }
+}
+
+function renderWaitingDocs() {
+  const box = get('waiting-docs');
+  const list = get('waiting-docs-list');
+  list.innerHTML = '';
+  const hasWaiting = waitingByLanguage.length > 0;
+  get('new-config-btn').classList.toggle('secondary', hasWaiting);
+  if (!hasWaiting) {
+    box.hidden = true;
+    return;
+  }
+  box.hidden = false;
+  const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
+  const activeLangs = normalizeLanguages(activeCfg?.languages);
+  for (const group of waitingByLanguage) {
+    const row = document.createElement('div');
+    row.className = 'waiting-row';
+    row.dataset.waitingLang = group.language;
+
+    const meta = document.createElement('div');
+    meta.className = 'waiting-meta';
+    const title = document.createElement('div');
+    title.className = 'waiting-title';
+    const badge = document.createElement('span');
+    badge.className = 'waiting-lang-name';
+    badge.textContent = group.label;
+    const count = document.createElement('span');
+    count.className = 'waiting-count';
+    count.textContent = `${group.count} capture${group.count === 1 ? '' : 's'} waiting`;
+    title.append(badge, count);
+    meta.append(title);
+    if (group.samples?.length) {
+      const samples = document.createElement('div');
+      samples.className = 'waiting-samples';
+      samples.textContent = group.samples.map(s => `“${s}”`).join(' · ');
+      meta.append(samples);
+    }
+
+    const actions = document.createElement('div');
+    actions.className = 'waiting-actions';
+
+    if (group.language !== 'unknown') {
+      const createBtn = document.createElement('button');
+      createBtn.type = 'button';
+      createBtn.textContent = `Create ${group.label} notebook`;
+      createBtn.addEventListener('click', () => {
+        const inheritedExpl = activeLangs.explanation === activeLangs.source
+          ? group.language
+          : activeLangs.explanation;
+        const suggested = normalizeLanguages({
+          source: group.language,
+          target1: activeLangs.target1,
+          target2: activeLangs.target2,
+          explanation: inheritedExpl
+        });
+        const existingUnconnected = savedConfigs.find(c =>
+          normalizeLanguages(c.languages).source.toLowerCase() === group.language.toLowerCase() && !c.docId);
+        if (existingUnconnected) {
+          loadConfigIntoForm(existingUnconnected, false);
+        } else {
+          loadConfigIntoForm({languages: suggested, docId: ''}, true);
+        }
+        setEditorVisibility(true, {expandAdvanced: true});
+        if (!googleSetupAvailable) get('google-deployment').open = true;
+        get('doc-name').focus();
+      });
+      actions.append(createBtn);
+    }
+
+    if (connectedDocs.length > 0) {
+      const select = document.createElement('select');
+      select.setAttribute('aria-label', `Existing Google Doc for waiting ${group.label} captures`);
+      for (const doc of connectedDocs) {
+        const opt = document.createElement('option');
+        opt.value = doc.id;
+        opt.textContent = doc.name;
+        select.append(opt);
+      }
+      if (activeDocId) select.value = activeDocId;
+      const saveBtn = document.createElement('button');
+      saveBtn.type = 'button';
+      saveBtn.className = 'secondary';
+      saveBtn.textContent = 'Save to Doc';
+      saveBtn.addEventListener('click', () => {
+        void submit(saveBtn, 'languages-result', async () => {
+          const reply = await call('assign_waiting', {language: group.language, docId: select.value});
+          return `Queued ${reply.assigned || group.count} ${group.label} capture${group.count === 1 ? '' : 's'} for “${reply.docName || 'Google Doc'}”.`;
+        });
+      });
+      actions.append(select, saveBtn);
+    }
+
+    const discardBtn = document.createElement('button');
+    discardBtn.type = 'button';
+    discardBtn.className = 'ghost';
+    discardBtn.textContent = 'Discard';
+    discardBtn.addEventListener('click', () => {
+      void submit(discardBtn, 'languages-result', async () => {
+        await call('discard_waiting', {language: group.language});
+        return `Discarded waiting ${group.label} captures.`;
+      });
+    });
+    actions.append(discardBtn);
+
+    row.append(meta, actions);
+    list.append(row);
   }
 }
 
@@ -416,20 +526,49 @@ async function refresh() {
       ? state.configs
       : [{id: 'default', languages: normalizeLanguages(state.languages), docId: activeDocId}];
     activeConfigId = state.activeConfigId || savedConfigs[0].id;
+    waitingByLanguage = Array.isArray(state.waitingByLanguage) ? state.waitingByLanguage : [];
+    const autoDetect = state.settings?.autoDetectSource !== false;
+    const autoCreate = state.settings?.autoCreateDocs !== false;
+    get('opt-auto-detect').checked = autoDetect;
+    get('opt-auto-create').checked = autoCreate;
+    get('opt-auto-create').disabled = !autoDetect;
+    get('auto-create-wrap').classList.toggle('is-disabled', !autoDetect);
     const languages = normalizeLanguages(state.languages);
     await chrome.storage.local.set({sceneLanguages: languages});
+    const aiReady = state.provider === 'gemini' ? Boolean(state.geminiConnected) : true;
+    const docReady = Boolean(state.googleConnected);
+    const setupMode = !aiReady || !docReady;
+    const manualOnly = browserOnly && !state.googleSetupAvailable;
     if (!initialized) {
       provider.value = state.provider;
       const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
       loadConfigIntoForm(activeCfg, false);
-      const manualOnly = browserOnly && !state.googleSetupAvailable;
-      if (manualOnly && !state.googleConnected) get('google-deployment').open = true;
-      // Show the editor immediately only for first-time setup or manual-only builds; keep it calm once connected.
-      setEditorVisibility(!state.googleConnected || state.googleSetupStarted || manualOnly, {expandAdvanced: manualOnly});
+      if (manualOnly && !docReady) get('google-deployment').open = true;
+      setEditorVisibility(setupMode || state.googleSetupStarted, {expandAdvanced: manualOnly && setupMode});
       initialized = true;
+    } else if (wasSetupMode === true && !setupMode) {
+      setEditorVisibility(false);
+    } else if (setupMode && !editorOpen) {
+      setEditorVisibility(true, {expandAdvanced: manualOnly});
     }
+    wasSetupMode = setupMode;
+
+    document.body.classList.toggle('is-setup', setupMode);
+    document.body.classList.toggle('is-ready', !setupMode);
+    document.body.classList.toggle('has-google-oauth', state.googleSetupAvailable === true);
+    get('view-tabs').hidden = setupMode;
+    if (!document.body.dataset.tab) setActiveTab(currentTab);
+    get('setup-stepper').hidden = !setupMode;
+    get('step-ai').className = `step-item ${aiReady ? 'is-done' : 'is-current'}`;
+    get('step-doc').className = `step-item ${docReady ? 'is-done' : aiReady ? 'is-current' : ''}`;
+    get('provider-title').textContent = setupMode ? '1 · Connect Gemini AI' : 'AI provider';
+    get('workspaces-title').textContent = setupMode ? '2 · First language & Google Doc' : 'Notebooks';
+    get('workspaces-subtitle').textContent = setupMode
+      ? 'Pick a language below, then sign in with Google to create your first Doc.'
+      : 'Click the toolbar icon on any video to capture.';
     populateDocSelects();
     renderConfigsTable();
+    renderWaitingDocs();
     providerFields();
     feedback('companion', browserOnly ? 'Browser-only capture' : 'Desktop companion connected.', 'success');
     get('auto-setup').hidden = !state.googleSetupAvailable;
@@ -437,6 +576,7 @@ async function refresh() {
     get('provision').textContent = state.googleSetupStarted ? 'Resume Google setup'
       : state.googleConnected ? 'Add new Google Doc'
       : browserOnly ? 'Sign in with Google' : 'Create Google Doc and deploy script';
+    get('provision').classList.toggle('secondary', setupMode && !aiReady);
     const activeDoc = connectedDocs.find(doc => doc.id === activeDocId);
     const googleMessage = state.googleConnected ? 'Google Docs connected.'
       : state.googleSetupAvailable ? 'Create a Doc and connect it to the capture app.'
@@ -448,13 +588,25 @@ async function refresh() {
     for (const name of ['queued', 'processing', 'pending', 'failed']) {
       get(`${name}-count`).textContent = state.queue[name];
     }
+    const needsDocCount = state.queue.needs_doc || 0;
+    const activeWorkCount = state.queue.queued + state.queue.processing + state.queue.pending + state.queue.failed;
+    if (activeWorkCount > 0 || state.upload?.message) sawQueueActivity = true;
+    get('capture-panel').classList.toggle('has-items', activeWorkCount > 0 || Boolean(state.upload?.message) || sawQueueActivity);
+    get('needs-doc-count').textContent = needsDocCount;
+    get('needs-doc-stat').hidden = needsDocCount === 0;
     get('queue').hidden = false;
     const outcome = state.latest?.outcome;
-    const last = {saved: 'Last capture saved to Google Docs.', no_text: 'No readable text in the last capture.',
-      retained_for_retry: 'Last capture kept for retry.'}[outcome] || '';
-    const detail = state.upload?.message || (state.queue.failed ? 'A capture could not be processed. Retry queued work.' : last);
+    const last = {
+      saved: 'Last capture saved to Google Docs.',
+      no_text: 'No readable text in the last capture.',
+      retained_for_retry: 'Last capture kept for retry.',
+      needs_doc: `Detected ${state.latest?.label || state.latest?.language || 'a new language'} (no matching Google Doc). Choose or create one above.`
+    }[outcome] || '';
+    const detail = state.upload?.message ||
+      (needsDocCount ? `${needsDocCount} capture${needsDocCount === 1 ? '' : 's'} waiting for a Google Doc.` : '') ||
+      (state.queue.failed ? 'A capture could not be processed. Retry queued work.' : last);
     feedback('queue-status', [detail, state.upload?.retrying ? 'Will retry automatically.' : ''].filter(Boolean).join(' '),
-      state.upload?.message || state.queue.failed ? 'error' : outcome === 'saved' ? 'success' : '');
+      state.upload?.message || state.queue.failed ? 'error' : outcome === 'saved' && !needsDocCount ? 'success' : '');
   } catch (error) {
     const service = browserOnly ? 'Capture service' : 'Desktop companion';
     feedback('companion', `${service} unavailable: ${error.message}`, 'error');
@@ -521,6 +673,22 @@ for (const card of document.querySelectorAll('.preset-card[data-preset]')) {
 get('doc-name').addEventListener('input', () => {
   docNameEdited = Boolean(get('doc-name').value.trim());
 });
+get('tab-home').addEventListener('click', () => setActiveTab('home'));
+get('tab-advanced').addEventListener('click', () => setActiveTab('advanced'));
+get('opt-auto-detect').addEventListener('change', event => {
+  const checked = event.currentTarget.checked;
+  void submit(event.currentTarget, 'languages-result', async () => {
+    await call('set_settings', {settings: {autoDetectSource: checked}});
+    return checked ? 'Auto-detect source language enabled.' : 'Auto-detect disabled — captures will use the active notebook.';
+  });
+});
+get('opt-auto-create').addEventListener('change', event => {
+  const checked = event.currentTarget.checked;
+  void submit(event.currentTarget, 'languages-result', async () => {
+    await call('set_settings', {settings: {autoCreateDocs: checked}});
+    return checked ? 'Auto-create dedicated Docs enabled.' : 'Auto-create disabled — new languages will wait for you to pick or create a Doc.';
+  });
+});
 get('new-config-btn').addEventListener('click', () => {
   const manualOnly = browserOnly && !googleSetupAvailable;
   loadConfigIntoForm({languages: {source: 'en', target1: 'ar', target2: '', explanation: 'en'}, docId: ''}, true);
@@ -545,7 +713,7 @@ get('languages-form').addEventListener('submit', event => {
     await chrome.storage.local.set({sceneLanguages: saved});
     const wasNew = creatingNewConfig;
     loadConfigIntoForm(reply.config || {id: reply.activeConfigId, languages: saved, docId: reply.activeDocId}, false);
-    return wasNew ? 'New workspace added.' : 'Workspace saved.';
+    return wasNew ? 'New notebook added.' : 'Notebook saved.';
   });
 });
 get('add-doc-for-lang').addEventListener('click', () => {
@@ -638,6 +806,6 @@ get('retry').addEventListener('click', event => {
 get('refresh').addEventListener('click', () => { void refresh(); });
 chrome.storage.onChanged.addListener(changes => {
   if ('captureStatus' in changes || (browserOnly && Object.keys(changes).some(
-    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneDocs', 'sceneActiveDocId', 'sceneConfigs', 'sceneActiveConfigId', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
+    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneDocs', 'sceneActiveDocId', 'sceneConfigs', 'sceneActiveConfigId', 'sceneSettings', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
 });
 void refresh();

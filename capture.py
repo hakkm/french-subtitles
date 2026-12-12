@@ -172,6 +172,46 @@ def require_current_receiver(config, min_layout=None):
     return status
 
 
+def _saved_docs_and_configs(saved=None):
+    config = saved if isinstance(saved, dict) else saved_settings()
+    raw_docs = config.get('docs')
+    docs = [item for item in raw_docs if isinstance(item, dict) and item.get('id') and item.get('web_app_url') and item.get('write_token')] if isinstance(raw_docs, list) else []
+    if not docs and config.get('web_app_url') and config.get('write_token'):
+        langs = languages.normalize_languages(config.get('languages'))
+        docs = [{
+            'id': 'default',
+            'name': languages.language_spec(langs)['doc_title'],
+            'web_app_url': config['web_app_url'],
+            'write_token': config['write_token'],
+            'document_id': config.get('document_id', ''),
+            'languages': langs,
+        }]
+    doc_ids = {item['id'] for item in docs}
+    active_doc = next((item for item in docs if item['id'] == config.get('active_doc_id')), docs[0] if docs else None)
+    raw_configs = config.get('configs')
+    configs = []
+    if isinstance(raw_configs, list):
+        for item in raw_configs:
+            if isinstance(item, dict) and item.get('id'):
+                doc_id = item.get('docId', '')
+                configs.append({
+                    'id': item['id'],
+                    'languages': languages.normalize_languages(item.get('languages')),
+                    'docId': doc_id if doc_id in doc_ids else '',
+                })
+    if not configs:
+        initial_langs = languages.normalize_languages(config.get('languages'))
+        configs = [{'id': 'default', 'languages': initial_langs, 'docId': active_doc['id'] if active_doc else ''}]
+        for doc in docs:
+            if (not active_doc or doc['id'] != active_doc['id']) and not any(
+                languages.normalize_languages(c['languages']) == languages.normalize_languages(doc.get('languages'))
+                for c in configs
+            ):
+                configs.append({'id': f"cfg-{doc['id']}", 'languages': languages.normalize_languages(doc.get('languages')), 'docId': doc['id']})
+    active_config = next((item for item in configs if item['id'] == config.get('active_config_id')), configs[0])
+    return docs, configs, active_config, active_doc
+
+
 def _upload_pending(config):
     pending = ROOT / 'pending'
     pending.mkdir(exist_ok=True, mode=0o700)
@@ -179,22 +219,33 @@ def _upload_pending(config):
              if not (ROOT / 'jobs' / p.stem).exists()]
     if not paths:
         return 0
+    docs, _, _, _ = _saved_docs_and_configs()
+    docs_by_id = {item['id']: item for item in docs}
     rows = []
-    min_layout = MIN_LAYOUT_VERSION
+    required_by_url = {}
     for path in paths:
         try:
             row = json.loads(path.read_text(encoding='utf-8'))
             row_spec = languages.language_spec(row.get('languages'))
-            min_layout = max(min_layout, row_spec['min_layout_version'])
-            rows.append((path, row, row_spec))
+            target_doc = docs_by_id.get(row.get('doc_id')) if row.get('doc_id') else None
+            target_cfg = target_doc if target_doc else config
+            url = target_cfg['web_app_url']
+            required_by_url[url] = max(required_by_url.get(url, MIN_LAYOUT_VERSION), row_spec['min_layout_version'])
+            rows.append((path, row, row_spec, target_cfg))
         except Exception as exc:
-            rows.append((path, exc, None))
+            rows.append((path, exc, None, config))
+    verified_urls = set()
     started = time.monotonic()
-    require_current_receiver(config, min_layout=min_layout)
+    for url, min_layout in required_by_url.items():
+        target_cfg = next((cfg for _, row, _, cfg in rows if not isinstance(row, Exception) and cfg['web_app_url'] == url), config)
+        require_current_receiver(target_cfg, min_layout=min_layout)
+        verified_urls.add(url)
+    if not verified_urls:
+        require_current_receiver(config, min_layout=MIN_LAYOUT_VERSION)
     event("batch", "receiver_verification", time.monotonic() - started)
     count = 0
     failures = []
-    for path, row, row_spec in rows:
+    for path, row, row_spec, target_cfg in rows:
         if isinstance(row, Exception):
             failures.append(row)
             continue
@@ -219,11 +270,11 @@ def _upload_pending(config):
                 headers=row_spec['headers'],
                 column_rtl=row_spec['column_rtl'],
                 source_locale=row_spec['source_locale'],
-                token=config['write_token'],
+                token=target_cfg['write_token'],
                 capture_id=path.stem,
                 source=source,
             )
-            request = urllib.request.Request(config['web_app_url'],
+            request = urllib.request.Request(target_cfg['web_app_url'],
                         data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
                         headers={'Content-Type': 'application/json'}, method='POST')
             started = time.monotonic()
@@ -301,7 +352,7 @@ def upload_pending(config):
         return _upload_pending(config)
 
 
-def enqueue(args, browser_input=None, source=None):
+def enqueue(args, browser_input=None, source=None, track_lang=''):
     started = time.monotonic()
     jobs = ROOT / 'jobs'
     jobs.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -345,8 +396,18 @@ def enqueue(args, browser_input=None, source=None):
             os.chmod(staging / 'screen.png', 0o600)
             with (staging / 'screen.png').open('r+b') as stream:
                 os.fsync(stream.fileno())
+        docs, configs, active_config, active_doc = _saved_docs_and_configs()
+        detected_hint = languages.normalize_detected_language(track_lang)
+        target_config = active_config
+        target_doc_id = active_config.get('docId') or (active_doc['id'] if active_doc else '')
+        if detected_hint and docs:
+            match, _ = languages.find_matching_config(configs, docs, detected_hint, active_config['id'])
+            if match and match.get('docId') and any(d['id'] == match['docId'] for d in docs):
+                target_config = match
+                target_doc_id = match['docId']
         metadata = dict(id=job_id, captured_at=captured_at, source=source_metadata,
-                        languages=languages.normalize_languages(saved_settings().get('languages')),
+                        languages=languages.normalize_languages(target_config.get('languages')),
+                        doc_id=target_doc_id, detected_language=detected_hint,
                         crop_top=args.crop_top, enqueued=time.monotonic(), started=started,
                         state='queued', acquisition=time.monotonic() - started)
         atomic_write(staging / 'job.json', json.dumps(metadata))
@@ -395,12 +456,12 @@ def codex_program():
     raise RuntimeError('Install the Codex CLI and run codex login.')
 
 
-def translate(job, metadata):
+def translate(job, metadata, override_languages=None, override_text=None):
     caption = job / 'caption.txt'
-    text = caption.read_text(encoding='utf-8') if caption.exists() else ''
+    text = override_text if override_text is not None else (caption.read_text(encoding='utf-8') if caption.exists() else '')
     image = None if text else prepare_image(job, metadata)
     config = saved_settings()
-    job_languages = languages.normalize_languages(metadata.get('languages') or config.get('languages'))
+    job_languages = languages.normalize_languages(override_languages or metadata.get('languages') or config.get('languages'))
     tspec = languages.build_translation_spec(job_languages)
     fields = tspec['fields']
     schema = tspec['schema']
@@ -430,6 +491,12 @@ def translate(job, metadata):
             row['expression'] = text
         if row['found'] and any(not row[k].strip() or len(row[k]) > 6000 for k in fields):
             raise RuntimeError('Missing translation field')
+        if row['found'] and 'detected_language' in row:
+            detected = languages.normalize_detected_language(row.get('detected_language'))
+            if detected:
+                row['detected_language'] = detected
+            else:
+                row.pop('detected_language', None)
         if row['found'] and not tspec['spec']['is_legacy_french']:
             row['languages'] = job_languages
             row['details'] = [row[item['key']] for item in tspec['spec']['details']]
@@ -479,6 +546,43 @@ def process_one(job, metadata):
                        timing_started=metadata['started'])
             atomic_write(job / 'translated.json', json.dumps(row, ensure_ascii=False))
         if row['found']:
+            detected = (
+                languages.normalize_detected_language(row.get('detected_language'))
+                or languages.normalize_detected_language(metadata.get('detected_language'))
+            )
+            if detected:
+                row['detected_language'] = detected
+            needs_doc = False
+            if not metadata.get('assigned_doc_id') and detected:
+                docs, configs, active_config, _ = _saved_docs_and_configs()
+                if docs:
+                    match, _ = languages.find_matching_config(configs, docs, detected, active_config['id'])
+                    if match and match.get('docId') and any(d['id'] == match['docId'] for d in docs):
+                        matched_langs = languages.normalize_languages(match['languages'])
+                        current_langs = languages.normalize_languages(metadata.get('languages'))
+                        if matched_langs != current_langs:
+                            row = translate(job, metadata, override_languages=matched_langs, override_text=row['expression'])
+                            row.update(captured_at=metadata['captured_at'], source=metadata['source'],
+                                       timing_started=metadata['started'], detected_language=detected)
+                        row['doc_id'] = match['docId']
+                        row['languages'] = matched_langs
+                    else:
+                        needs_doc = True
+                        row['languages'] = languages.normalize_languages(metadata.get('languages'))
+            elif metadata.get('doc_id') and not row.get('doc_id'):
+                row['doc_id'] = metadata['doc_id']
+            if needs_doc:
+                waiting = ROOT / 'waiting'
+                waiting.mkdir(mode=0o700, exist_ok=True)
+                atomic_write(waiting / (metadata['id'] + '.json'), json.dumps(row, ensure_ascii=False))
+                completed = job.parent / ('.completed-' + metadata['id'])
+                os.rename(job, completed)
+                sync_directory(job.parent)
+                shutil.rmtree(completed)
+                label = (languages.language_info(detected) or {}).get('label', detected)
+                notify(f"Detected {label} (no {label} Doc). Open Options to choose or create one.")
+                event(metadata['id'], 'total', time.monotonic() - metadata['started'], outcome='needs_doc', language=detected)
+                return
             pending = ROOT / 'pending'
             pending.mkdir(mode=0o700, exist_ok=True)
             # Uploader ignores entries with a surviving raw job. Publish pending first,

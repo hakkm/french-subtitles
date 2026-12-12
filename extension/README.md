@@ -4,21 +4,16 @@ Capture subtitles and video frames in Chrome or Brave and reopen timestamped vid
 
 ## Install
 
-1. Run `npm ci` and `npm run build:extension` from the repository root, or unpack the extension artifact. Open `chrome://extensions` in Chrome or `brave://extensions` in Brave.
-2. Enable **Developer mode**, select **Load unpacked**, and choose this repository’s `extension` folder.
-3. Reload any video tabs that were already open.
-
-If installing from a ZIP, extract it first. Select the folder that directly contains `manifest.json` in **Load unpacked**. On Windows Edge, open `edge://extensions` to access these controls.
+1. Run `npm ci` and `npm run build:browser` from the repository root (set `SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID` for the Google Sign-in build), or extract the Browser Edition ZIP.
+2. Open `chrome://extensions` in Chrome, `brave://extensions` in Brave, or `edge://extensions` in Edge.
+3. Enable **Developer mode**, select **Load unpacked**, and choose the folder that directly contains `manifest.json` (`dist/french-scene-capture-browser` or `dist/french-scene-capture-browser-google`).
+4. Reload any video tabs that were already open.
 
 ## Capture setup
 
-**Browser Edition:** Connect a Gemini API key and an existing Apps Script deployment from the options page. The browser handles capture, translation, and retries. To create a receiver from Chrome or Brave, use a build with Google Web OAuth configured. You can also follow the [manual Google Docs setup](../README.md#connect-a-manually-deployed-google-docs-receiver).
+Connect a Gemini API key and either use **Sign in with Google** (in a Google OAuth build) or connect an existing Apps Script deployment from the options page. The browser handles capture, local OCR (French and English), Gemini translation/vision, automatic document selection by detected language, and durable retries. You can also follow the [manual Google Docs setup](../README.md#connect-a-manually-deployed-google-docs-receiver).
 
-**Desktop edition:** Install the desktop companion and follow the extension options to connect an AI provider and Google Docs.
-
-Click the toolbar button while the video is visible to capture the current subtitle or frame. Open options to see the latest result, inspect queued work, or retry. See the [repository quick start](../README.md).
-
-The desktop edition uses a fixed browser ID. An install that uses a separately assigned extension ID can register the host with `desktop --install --extension-id ID`.
+Click the toolbar button while the video is visible to capture the current subtitle or frame. Open options to see the latest result, inspect queued or waiting captures, or retry. See the [repository quick start](../README.md).
 
 ## Configure browser OAuth
 
@@ -27,16 +22,7 @@ The desktop edition uses a fixed browser ID. An install that uses a separately a
 3. Set `SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID` to the public client ID and run `npm run build:browser`. Load the generated `dist/french-scene-capture-browser-google` folder. This package includes the public client ID and a stable extension ID, and installs separately from the manual-connect package with its own settings and queue.
 4. In options, click **Sign in with Google**. Enable Apps Script API access for that Google account. If prompted after deployment, open the new script editor, run `setup()`, approve access, and click **Resume Google setup**.
 
-The Web client uses the browser's OAuth popup and keeps its access token in memory during setup. The receiver checks schema 2 and layout 6 or higher. A configured build still needs live consent testing. Builds that set only `SCENE_BROWSER_GOOGLE_CLIENT_ID` use the Chrome profile's identity API and require a **Chrome Extension** client registered with Item ID `bcjmlpcjkjhiblkmfjpieidppjkkjiml`.
-
-## Configure automatic Google setup with the desktop companion
-
-1. In a Google Cloud project, enable the Google Docs and Apps Script APIs. Create a Desktop app OAuth client. Configure the OAuth consent screen and add the staging account to the allowed test users if the app is in testing.
-2. Save the downloaded Desktop client JSON as `google-oauth.json` in the companion’s data folder, then refresh the extension options. On Linux, use `$XDG_DATA_HOME/french-scene-capture` or `~/.local/share/french-scene-capture`. On Windows, use `%LOCALAPPDATA%\french-scene-capture`. On macOS, use `~/Library/Application Support/french-scene-capture`. A source checkout can also read the file from the repository root, and a maintainer can include it there before packaging. The companion uses a localhost redirect and PKCE and keeps the OAuth access token in memory during setup.
-3. In the options page, the user opens Google Apps Script settings to allow API access, and starts **Create Google Doc and deploy script**. The companion creates the Doc, attaches the script, uploads the receiver and its manifest, and creates a deployment. If Google requires the owner to authorize the deployed script, open the provided Apps Script editor, run `setup()`, and then select **Resume Google setup**.
-4. Setup completes after a version check and a token-authenticated connection check. Use a real video capture to verify an entry and timestamp in the Doc.
-
-The app ships the existing Apps Script receiver. Keep its Docs advanced service enabled. The receiver checks a write token even though its web app URL can be reached without signing in. The Google OAuth configuration and initial cloud authorization need a live staging run before distributing this setup flow.
+The Web client uses the browser's OAuth popup and keeps its access token in memory during setup. The receiver checks schema 2 and layout 6 or higher (layout 7+ for non-French custom languages). Builds that set only `SCENE_BROWSER_GOOGLE_CLIENT_ID` use the Chrome profile's identity API and require a **Chrome Extension** client registered with Item ID `bcjmlpcjkjhiblkmfjpieidppjkkjiml`.
 
 ## Open a video at a timestamp
 

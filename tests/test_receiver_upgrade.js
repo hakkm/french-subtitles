@@ -68,7 +68,7 @@ class Table {
 }
 function environment(values) {
   const tables = values ? [new Table(values)] : [], properties = {WRITE_TOKEN: 'test-only'};
-  const env = {tables, properties, saves: 0, failSave: false, named: new Map()};
+  const env = {tables, properties, saves: 0, failSave: false, named: new Map(), createdDocs: [], openedIds: []};
   const body = {
     margins: {top: 72, bottom: 72, left: 72, right: 72}, getTables: () => tables,
     appendTable(values) { const table = new Table(values); tables.push(table); return table; },
@@ -80,11 +80,19 @@ function environment(values) {
     PropertiesService: {getScriptProperties: () => ({getProperty: key => properties[key] || null, setProperty: (key, value) => { properties[key] = value; }})},
     LockService: {getScriptLock: () => ({tryLock: () => true, waitLock() {}, releaseLock() {}})},
     DocumentApp: {ElementType: {TABLE: 'TABLE', PARAGRAPH: 'PARAGRAPH', LIST_ITEM: 'LIST_ITEM'}, VerticalAlignment: {TOP: 'TOP'}, HorizontalAlignment: {LEFT: 'LEFT', RIGHT: 'RIGHT'},
-      openById: () => ({getBody: () => body,
-        getNamedRanges: name => env.named.has(name) ? [env.named.get(name)] : [],
-        newRange: () => ({addElement: element => ({build: () => element})}),
-        addNamedRange: (name, range) => env.named.set(name, range),
-        saveAndClose() { if (env.failSave) throw new Error('Simulated save failure'); env.saves++; }})},
+      create: title => {
+        const id = 'created-doc-' + (env.createdDocs.length + 1);
+        env.createdDocs.push({id, title});
+        return {getId: () => id, saveAndClose() { env.saves++; }};
+      },
+      openById: id => {
+        env.openedIds.push(id);
+        return {getBody: () => body,
+          getNamedRanges: name => env.named.has(name) ? [env.named.get(name)] : [],
+          newRange: () => ({addElement: element => ({build: () => element})}),
+          addNamedRange: (name, range) => env.named.set(name, range),
+          saveAndClose() { if (env.failSave) throw new Error('Simulated save failure'); env.saves++; }};
+      }},
     Docs: {Documents: {
       get() {
         let next = 1; env.docsTables = new Map(); env.docsParagraphs = new Map();
@@ -171,7 +179,7 @@ assert.equal(health.schema_version, 2); assert.equal(health.layout_version, 7);
 assert.equal(health.flexible_columns, true);
 assert.equal(env.saves, 0, 'Version checks must not save or mutate the document');
 assert.equal(oldRow.getNumCells(), 5);
-assert.deepEqual(Object.keys(health).sort(), ['connection_check', 'flexible_columns', 'layout_version', 'message', 'ok', 'schema_version', 'service']);
+assert.deepEqual(Object.keys(health).sort(), ['connection_check', 'flexible_columns', 'layout_version', 'message', 'multi_doc', 'ok', 'schema_version', 'service']);
 assert.equal(env.send({...payload, token: 'invalid'}).ok, false);
 assert.equal(oldRow.getNumCells(), 5);
 assert.equal(env.send({...payload, english: ''}).ok, false);
@@ -345,3 +353,24 @@ assert.equal(nested(oneCol.tables[0].getRow(0)).getRow(0).getNumCells(), 1);
 assert.equal(oneCol.merges, 0, 'Single detail column needs no horizontal footer merge');
 assert.equal(footer(oneCol.tables[0].getRow(1)).getText(), 'Open video · 00:00:15 · Película · example.com');
 console.log('Multi-language 1-column and 2-column layouts, per-column RTL, footer spans, and mismatch guard verified.');
+
+// Multi-doc creation and document_id routing
+const multiEnv = environment(null);
+const created = multiEnv.send({token: 'test-only', create_doc: true, title: 'German expressions (English)'});
+assert.equal(created.ok, true);
+assert.equal(created.document_id, 'created-doc-1');
+assert.equal(created.document_url, 'https://docs.google.com/document/d/created-doc-1/edit');
+assert.deepEqual(multiEnv.createdDocs, [{id: 'created-doc-1', title: 'German expressions (English)'}]);
+const savedMulti = multiEnv.send({
+  token: 'test-only',
+  document_id: 'created-doc-1',
+  expression: 'Guten Tag',
+  details: ['Good day'],
+  headers: ['German expression', 'English translation'],
+  column_rtl: [false, false],
+  source_locale: 'de'
+});
+assert.equal(savedMulti.ok, true);
+assert(multiEnv.openedIds.includes('created-doc-1'));
+assert.equal(multiEnv.properties['TABLE_LAYOUT_VERSION_created-doc-1'], '7');
+console.log('Multi-doc create_doc and document_id routing verified.');
