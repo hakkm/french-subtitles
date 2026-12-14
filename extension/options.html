@@ -4,39 +4,46 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Scene Capture</title>
+  <script src="appearance.js"></script>
   <link rel="stylesheet" href="options.css">
 </head>
 <body>
   <div class="shell">
     <header class="topbar">
       <div class="brand">
-        <h1>Scene Capture</h1>
+        <h1><svg aria-hidden="true" width="30" height="26" viewBox="0 0 30 26" fill="none" stroke="currentColor" stroke-width="2">
+          <rect x="1" y="3" width="28" height="20" rx="4"/>
+          <path d="M6 14h7m2 0h9M9 18h12"/>
+        </svg>Scene Capture</h1>
         <div class="status-line">
           <span id="companion" role="status">Checking service…</span>
           <span class="sep" aria-hidden="true">/</span>
           <span id="google-state" role="status">Checking Docs…</span>
         </div>
       </div>
+      <label class="appearance">Theme
+        <select id="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select>
+      </label>
       <nav id="view-tabs" class="segmented" aria-label="Options views" hidden>
-        <button id="tab-home" class="seg-btn is-active" type="button" aria-pressed="true">Home</button>
-        <button id="tab-advanced" class="seg-btn" type="button" aria-pressed="false">Advanced</button>
+        <button id="tab-home" class="seg-btn is-active" type="button" aria-pressed="true">Notebooks</button>
+        <button id="tab-advanced" class="seg-btn" type="button" aria-pressed="false">Settings &amp; queue</button>
       </nav>
     </header>
 
     <section id="setup-stepper" class="setup-intro" aria-label="Initial setup progress" hidden>
-      <h2>Connect your notebook</h2>
-      <p class="hint">Two one-time connections. After that, languages are detected and routed to the right Google Doc automatically.</p>
       <ol class="stepper-bar">
-        <li id="step-ai" class="step-item"><span class="step-num">1</span>Gemini AI</li>
-        <li id="step-doc" class="step-item"><span class="step-num">2</span>First language &amp; Google Doc</li>
+        <li id="step-languages">1 &nbsp; Languages</li>
+        <li id="step-provider">2 &nbsp; Translation</li>
+        <li id="step-doc">3 &nbsp; Google Docs</li>
       </ol>
     </section>
 
-    <main id="options-flow" class="options-flow">
+    <button id="reconnect" class="secondary" type="button" hidden>Try again</button>
+    <main id="options-flow" class="options-flow" hidden>
       <section id="workspaces-panel" class="section-block" aria-labelledby="workspaces-title">
         <div class="section-head">
           <div>
-            <h2 id="workspaces-title">Notebooks</h2>
+            <h2 id="workspaces-title" tabindex="-1">Notebooks</h2>
             <p id="workspaces-subtitle" class="hint">Click the toolbar icon on any video to capture.</p>
           </div>
           <div class="head-actions">
@@ -97,7 +104,7 @@
           <div class="editor-top">
             <div>
               <strong id="config-editor-title">Add a notebook</strong>
-              <p id="editor-subtitle" class="hint">Pick a preset or open Customize below.</p>
+              <p id="editor-subtitle" class="hint">Choose a language pair or customize the columns below.</p>
             </div>
             <button id="cancel-new-config" class="ghost" type="button">Cancel</button>
           </div>
@@ -106,38 +113,24 @@
             <div class="preset-pills" role="group" aria-label="Quick language presets">
               <button type="button" class="preset-card" data-preset="fr-ar-en">
                 <span class="preset-title">French</span>
-                <span class="preset-sub">Arabic + English</span>
+                <span class="preset-sub">→ Arabic + English</span>
               </button>
               <button type="button" class="preset-card" data-preset="en-ar-en">
                 <span class="preset-title">English</span>
-                <span class="preset-sub">Arabic</span>
+                <span class="preset-sub">→ Arabic</span>
               </button>
               <button type="button" class="preset-card" data-preset="es-en">
                 <span class="preset-title">Spanish</span>
-                <span class="preset-sub">English</span>
+                <span class="preset-sub">→ English</span>
               </button>
               <button type="button" class="preset-card" data-preset="ja-en">
                 <span class="preset-title">Japanese</span>
-                <span class="preset-sub">English</span>
+                <span class="preset-sub">→ English</span>
               </button>
             </div>
 
-            <div id="lang-doc-row" class="field simple-doc-row" hidden>
-              <label for="lang-doc">Google Doc</label>
-              <select id="lang-doc"></select>
-            </div>
-
-            <div class="actions editor-actions">
-              <div id="auto-setup" class="inline-setup" hidden>
-                <button id="provision" type="button">Create Google Doc and deploy script</button>
-              </div>
-              <button id="save-languages" class="secondary" type="submit">Save notebook</button>
-              <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
-            </div>
-            <p id="auto-setup-hint" class="hint setup-note" hidden>First time? Enable API access in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a> before signing in. If Google asks to authorize the script, open the Apps Script editor, run <code>setup()</code>, then click <strong>Resume Google setup</strong>.</p>
-
             <details id="advanced-drawer" class="disclosure">
-              <summary>Customize languages, Doc name &amp; layout preview</summary>
+              <summary>Customize languages</summary>
               <div class="disclosure-body">
                 <div class="lang-flow">
                   <div class="field">
@@ -162,22 +155,40 @@
                   </div>
                 </div>
 
+              </div>
+            </details>
+            <div class="doc-preview-card" aria-label="Google Doc table preview">
+                  <div class="preview-meta">
+                    <span class="preview-label">Sample entry</span>
+                    <span id="lang-preview" class="sr-only"></span>
+                  </div>
+                  <div id="doc-mini-preview" class="mini-doc"></div>
+                </div>
+
+            <div class="doc-fields">
                 <div id="new-doc-name-row" class="field doc-name-field">
                   <label for="doc-name">Google Doc title</label>
                   <input id="doc-name" type="text" maxlength="120" autocomplete="off">
                 </div>
 
-                <div class="doc-preview-card" aria-label="Google Doc table preview">
-                  <div class="preview-meta">
-                    <span class="preview-label">Document layout</span>
-                    <span id="lang-preview" class="preview-ocr"></span>
-                  </div>
-                  <div id="doc-mini-preview" class="mini-doc"></div>
-                </div>
-              </div>
-            </details>
-          </form>
+            </div>
+            <div id="lang-doc-row" class="field simple-doc-row" hidden>
+              <label for="lang-doc">Google Doc</label>
+              <select id="lang-doc"></select>
+            </div>
 
+            <div class="actions editor-actions">
+              <div id="auto-setup" class="inline-setup" hidden>
+                <button id="provision" type="button">Create Google Doc and deploy script</button>
+              </div>
+              <button id="save-languages" type="submit">Save notebook</button>
+              <button id="add-doc-for-lang" class="secondary" type="button" hidden>Add new Doc</button>
+            </div>
+          </form>
+          <p id="auto-setup-hint" class="hint setup-note" hidden>
+            <span id="enable-api">Before signing in, turn on the Google Apps Script API in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a>.</span>
+            <span id="authorize-script">Open the Apps Script editor, select <code>setup</code> and click Run. Approve access, then return here to resume.</span>
+          </p>
           <div id="doc-selector" class="sr-only" hidden>
             <select id="active-doc" aria-label="Active connected Google Doc"></select>
           </div>
@@ -199,14 +210,16 @@
             </form>
           </details>
         </div>
+        <button id="setup-back" type="button" class="ghost setup-only">← Back to translation</button>
         <output id="google-result" class="banner-output"></output>
       </section>
 
       <div id="lower-grid" class="lower-grid">
         <section id="provider-panel" class="section-block" aria-labelledby="provider-title">
           <div class="section-head compact">
-            <h2 id="provider-title">AI provider</h2>
+            <h2 id="provider-title" tabindex="-1">AI provider</h2>
           </div>
+          <p id="provider-intro" class="hint setup-only"></p>
           <form id="provider-form">
             <div id="provider-choice" class="field">
               <label for="provider">Provider</label>
@@ -228,6 +241,10 @@
               <button id="connect-provider" type="submit">Connect provider</button>
               <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
               <button id="cancel-gemini-key" class="ghost" type="button" hidden>Cancel</button>
+            </div>
+            <div class="setup-only actions">
+              <button id="provider-back" class="ghost" type="button">← Back to languages</button>
+              <button id="provider-next" type="button">Continue to Google Docs</button>
             </div>
             <output id="provider-result" class="banner-output"></output>
           </form>

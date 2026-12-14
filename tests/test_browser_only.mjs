@@ -37,7 +37,23 @@ try {
   const options = await context.newPage();
   options.setDefaultTimeout(8000);
   await options.goto(new URL('options.html', worker.url()).href);
-  await options.getByText('Browser-only capture', {exact: true}).waitFor();
+  await options.locator('[data-step="languages"]').waitFor();
+  await options.emulateMedia({colorScheme: 'dark'});
+  await options.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
+  await options.selectOption('#theme', 'light');
+  await options.reload();
+  assert.equal(await options.inputValue('#theme'), 'light');
+  assert.equal(await options.evaluate(() => getComputedStyle(document.body).colorScheme), 'light');
+  await options.selectOption('#theme', 'dark');
+  await options.emulateMedia({colorScheme: 'light'});
+  assert.equal(await options.evaluate(() => getComputedStyle(document.body).colorScheme), 'dark');
+  await options.selectOption('#theme', 'system');
+  await options.click('[data-preset="es-en"]');
+  await options.click('#save-languages');
+  await options.click('#provider-back');
+  assert.equal(await options.getAttribute('[data-preset="es-en"]', 'aria-pressed'), 'true');
+  await options.click('[data-preset="fr-ar-en"]');
+  await options.click('#save-languages');
   assert.equal(await options.locator('#provider-choice').isVisible(), false);
   assert.ok(await worker.evaluate(() => !chrome.runtime.getManifest().permissions.includes('nativeMessaging')));
   await worker.evaluate(() => {
@@ -64,8 +80,9 @@ try {
   });
   await options.getByLabel('Gemini API key').fill('test.gemini.key');
   await options.getByRole('button', {name: 'Connect provider'}).click();
-  await options.getByText('AI provider connected.').waitFor();
+  await options.locator('[data-step=doc]').waitFor();
   await options.reload();
+  await options.click('#setup-back');
   await options.getByText('Gemini connected.', {exact: true}).waitFor();
   assert.equal(await options.getByLabel('Gemini API key').isVisible(), false);
   await options.getByRole('button', {name: 'Replace Gemini key'}).click();
@@ -79,6 +96,7 @@ try {
   await options.getByText('Gemini key replaced.').waitFor();
   assert.ok(await worker.evaluate(async () =>
     (await chrome.storage.local.get('sceneGeminiKey')).sceneGeminiKey === 'new.test.gemini.key'));
+  await options.click('#provider-next');
   await options.getByLabel('Deployment URL').fill('https://script.google.com/macros/s/mock-receiver/exec');
   await options.getByLabel('Write token').fill('x'.repeat(32));
   await options.getByRole('button', {name: 'Connect deployment'}).click();

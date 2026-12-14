@@ -219,7 +219,7 @@ try {
   // 1. Configure English -> Arabic + English explanation in Options UI
   const options = await context.newPage();
   await options.goto(`chrome-extension://${extensionId}/options.html`);
-  await options.getByText('Browser-only capture', {exact: true}).waitFor();
+  await options.click('#advanced-drawer summary');
   await options.selectOption('#lang-source', 'en');
   await options.selectOption('#lang-target1', 'ar');
   await options.selectOption('#lang-target2', '');

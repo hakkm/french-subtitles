@@ -68,6 +68,7 @@ try {
     };
   });
 
+  await worker.evaluate(() => chrome.storage.local.set({sceneGeminiKey: 'fixture'}));
   const page = await context.newPage();
   page.setDefaultTimeout(8000);
   await page.goto(new URL('options.html', worker.url()).href);
@@ -98,6 +99,8 @@ try {
       };
     }
   }, web);
+  await page.click('#save-languages');
+  await page.click('#provider-next');
   await page.getByRole('button', {name: 'Sign in with Google'}).click();
   await page.getByText(web ? /did not match this request/ : /invalid_client/).waitFor();
   assert.deepEqual(await worker.evaluate(() => fixture.calls), []);

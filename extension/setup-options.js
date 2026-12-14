@@ -32,6 +32,43 @@ let wasSetupMode = null;
 let currentTab = 'home';
 let sawQueueActivity = false;
 
+let setupStep = '';
+let providerReady = false;
+let setupStarted = false;
+let setupError = '';
+
+function showStep(step, focus = true) {
+  setupStep = step;
+  if (step) document.body.dataset.step = step;
+  else delete document.body.dataset.step;
+  for (const name of ['languages', 'provider', 'doc']) {
+    const item = get('step-' + name);
+    if (step === name) item.setAttribute('aria-current', 'step');
+    else item.removeAttribute('aria-current');
+  }
+  const languages = step === 'languages';
+  const doc = step === 'doc';
+  get('workspaces-title').textContent = languages ? 'Choose your languages'
+    : doc ? setupStarted ? 'Finish connecting Google Docs' : 'Connect Google Docs' : 'Notebooks';
+  get('workspaces-subtitle').textContent = languages
+    ? 'Choose the language you watch in and how you want each scene translated.'
+    : doc ? setupError || (googleSetupAvailable
+      ? 'Your notebook saves each expression, its translations and a link back to the scene.'
+      : 'Enter the web app URL and write token from your Google Apps Script deployment.')
+    : 'Pause on a subtitle or sign, then click Scene Capture in your browser toolbar.';
+  get('provider-title').textContent = step ? browserOnly ? 'Connect Gemini' : 'Choose a translator' : 'AI provider';
+  get('provider-intro').textContent = browserOnly
+    ? 'Gemini translates captions and reads text from video frames. Your key stays in this browser profile and is sent to Google for requests.'
+    : 'Use your existing Codex sign-in or connect a Gemini API key.';
+  if (languages) get('save-languages').textContent = 'Continue to translation';
+  get('save-languages').classList.toggle('secondary', !step && googleSetupAvailable);
+  get('setup-back').hidden = setupStarted;
+  get('enable-api').hidden = setupStarted;
+  get('authorize-script').hidden = !setupStarted;
+  providerFields();
+  if (focus) get(step === 'provider' ? 'provider-title' : 'workspaces-title').focus();
+}
+
 function setActiveTab(tab) {
   currentTab = tab === 'advanced' ? 'advanced' : 'home';
   document.body.dataset.tab = currentTab;
@@ -107,15 +144,15 @@ function renderMiniDocPreview(spec) {
       const cell = document.createElement('div');
       cell.className = `mini-doc-col${isHeader ? ' head' : ''}${item.rtl ? ' rtl' : ''}`;
       cell.textContent = isHeader ? item.header
-        : item.rtl ? 'الترجمة هنا…'
-        : item.kind === 'explanation' ? 'Brief explanation…' : 'Translation here…';
+        : item.kind === 'explanation' ? ({French: 'Salutation de jour.', English: 'A greeting.'}[item.language] || '…')
+        : LANGUAGE_CATALOG.find(lang => (lang.promptName || lang.label) === item.language)?.sample || '…';
       cols.append(cell);
     });
     right.append(cols);
     if (!isHeader) {
       const footer = document.createElement('div');
       footer.className = 'mini-doc-footer';
-      footer.innerHTML = '<span>Open video</span> · 00:02:14 · Episode title · site.com';
+      footer.innerHTML = 'Open video · <span>00:02:14</span>';
       right.append(footer);
     }
     row.append(expr, right);
@@ -192,6 +229,7 @@ function syncPresetHighlights(current) {
     const match = p && p.source === current.source && p.target1 === current.target1 &&
       p.target2 === current.target2 && p.explanation === current.explanation;
     card.classList.toggle('is-selected', Boolean(match));
+    card.setAttribute('aria-pressed', String(Boolean(match)));
   }
 }
 
@@ -500,7 +538,9 @@ function providerFields() {
   feedback('gemini-state', active ? 'Gemini connected.' : savedGeminiKey ? 'Gemini key saved.' : '',
     active ? 'success' : '');
   const submitBtn = get('connect-provider');
-  submitBtn.hidden = gemini && active && !replacingGeminiKey;
+  const canContinue = providerReady && provider.value === activeProvider && !replacingGeminiKey;
+  get('provider-next').hidden = !canContinue;
+  submitBtn.hidden = (gemini && active && !replacingGeminiKey) || (setupStep === 'provider' && canContinue);
   submitBtn.textContent = replacingGeminiKey ? 'Save new key'
     : gemini && savedGeminiKey ? 'Use saved Gemini key' : 'Connect provider';
 }
@@ -535,37 +575,40 @@ async function refresh() {
     get('auto-create-wrap').classList.toggle('is-disabled', !autoDetect);
     const languages = normalizeLanguages(state.languages);
     await chrome.storage.local.set({sceneLanguages: languages});
-    const aiReady = state.provider === 'gemini' ? Boolean(state.geminiConnected) : true;
+    providerReady = state.provider === 'gemini' ? Boolean(state.geminiConnected) : true;
     const docReady = Boolean(state.googleConnected);
-    const setupMode = !aiReady || !docReady;
-    const manualOnly = browserOnly && !state.googleSetupAvailable;
+    const setupMode = !providerReady || (!docReady && !connectedDocs.length);
+    setupStarted = Boolean(state.googleSetupStarted);
+    setupError = state.googleSetupError || '';
+    const manualOnly = !googleSetupAvailable;
     if (!initialized) {
       provider.value = state.provider;
       const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
       loadConfigIntoForm(activeCfg, false);
       if (manualOnly && !docReady) get('google-deployment').open = true;
-      setEditorVisibility(setupMode || state.googleSetupStarted, {expandAdvanced: manualOnly && setupMode});
+      setEditorVisibility(setupMode || setupStarted);
       initialized = true;
     } else if (wasSetupMode === true && !setupMode) {
       setEditorVisibility(false);
+      localStorage.removeItem('sceneLanguagesChosen');
+      setActiveTab('home');
     } else if (setupMode && !editorOpen) {
       setEditorVisibility(true, {expandAdvanced: manualOnly});
     }
+    const firstStep = docReady || (setupStarted && !providerReady) ? 'provider'
+      : setupStarted ? 'doc' : localStorage.getItem('sceneLanguagesChosen') ? (providerReady ? 'doc' : 'provider') : 'languages';
+    const nextStep = setupMode ? setupStep || firstStep : '';
+    showStep(nextStep, wasSetupMode !== null && setupStep !== nextStep);
     wasSetupMode = setupMode;
+    get('reconnect').hidden = true;
+    get('options-flow').hidden = false;
 
     document.body.classList.toggle('is-setup', setupMode);
     document.body.classList.toggle('is-ready', !setupMode);
-    document.body.classList.toggle('has-google-oauth', state.googleSetupAvailable === true);
+
     get('view-tabs').hidden = setupMode;
     if (!document.body.dataset.tab) setActiveTab(currentTab);
     get('setup-stepper').hidden = !setupMode;
-    get('step-ai').className = `step-item ${aiReady ? 'is-done' : 'is-current'}`;
-    get('step-doc').className = `step-item ${docReady ? 'is-done' : aiReady ? 'is-current' : ''}`;
-    get('provider-title').textContent = setupMode ? '1 · Connect Gemini AI' : 'AI provider';
-    get('workspaces-title').textContent = setupMode ? '2 · First language & Google Doc' : 'Notebooks';
-    get('workspaces-subtitle').textContent = setupMode
-      ? 'Pick a language below, then sign in with Google to create your first Doc.'
-      : 'Click the toolbar icon on any video to capture.';
     populateDocSelects();
     renderConfigsTable();
     renderWaitingDocs();
@@ -576,7 +619,7 @@ async function refresh() {
     get('provision').textContent = state.googleSetupStarted ? 'Resume Google setup'
       : state.googleConnected ? 'Add new Google Doc'
       : browserOnly ? 'Sign in with Google' : 'Create Google Doc and deploy script';
-    get('provision').classList.toggle('secondary', setupMode && !aiReady);
+
     const activeDoc = connectedDocs.find(doc => doc.id === activeDocId);
     const googleMessage = state.googleConnected ? 'Google Docs connected.'
       : state.googleSetupAvailable ? 'Create a Doc and connect it to the capture app.'
@@ -609,6 +652,7 @@ async function refresh() {
       state.upload?.message || state.queue.failed ? 'error' : outcome === 'saved' && !needsDocCount ? 'success' : '');
   } catch (error) {
     const service = browserOnly ? 'Capture service' : 'Desktop companion';
+    get('reconnect').hidden = false;
     feedback('companion', `${service} unavailable: ${error.message}`, 'error');
   }
 }
@@ -652,6 +696,10 @@ async function runProvision(button, resultId) {
   });
 }
 
+get('reconnect').addEventListener('click', () => void refresh());
+get('provider-back').addEventListener('click', () => showStep('languages'));
+get('provider-next').addEventListener('click', () => showStep('doc'));
+get('setup-back').addEventListener('click', () => showStep('provider'));
 populateLanguageSelects();
 for (const field of langIds) {
   get(`lang-${field}`).addEventListener('change', () => {
@@ -693,6 +741,8 @@ get('new-config-btn').addEventListener('click', () => {
   const manualOnly = browserOnly && !googleSetupAvailable;
   loadConfigIntoForm({languages: {source: 'en', target1: 'ar', target2: '', explanation: 'en'}, docId: ''}, true);
   setEditorVisibility(true, {expandAdvanced: manualOnly});
+  if (manualOnly) get('google-deployment').open = true;
+  get('workspace-editor').querySelector('.preset-card').focus();
 });
 get('cancel-new-config').addEventListener('click', () => {
   const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
@@ -701,6 +751,7 @@ get('cancel-new-config').addEventListener('click', () => {
 });
 get('languages-form').addEventListener('submit', event => {
   event.preventDefault();
+  if (setupStep === 'doc') return;
   void submit(event.submitter, 'languages-result', async () => {
     const next = readLanguageForm();
     const chosenDoc = connectedDocs.length ? get('lang-doc').value : '';
@@ -712,13 +763,19 @@ get('languages-form').addEventListener('submit', event => {
     const saved = normalizeLanguages(reply.languages || next);
     await chrome.storage.local.set({sceneLanguages: saved});
     const wasNew = creatingNewConfig;
+    if (setupStep === 'languages') {
+      editingConfigId = reply.activeConfigId || editingConfigId;
+      localStorage.setItem('sceneLanguagesChosen', 'yes');
+      showStep('provider');
+      return 'Languages saved.';
+    }
     loadConfigIntoForm(reply.config || {id: reply.activeConfigId, languages: saved, docId: reply.activeDocId}, false);
     return wasNew ? 'New notebook added.' : 'Notebook saved.';
   });
 });
 get('add-doc-for-lang').addEventListener('click', () => {
   get('google-deployment').open = true;
-  get('doc-name').focus();
+  get('deployment').focus();
 });
 get('active-doc').addEventListener('change', event => {
   const docId = event.currentTarget.value;
@@ -758,6 +815,10 @@ get('provider-form').addEventListener('submit', event => {
       savedGeminiKey = true;
       providerFields();
       if (provider.value === 'gemini') get('replace-gemini-key').focus();
+    }
+    if (setupStep === 'provider' && !replaced && !connectedDocs.length) {
+      providerReady = true;
+      showStep('doc');
     }
     return replaced ? 'Gemini key replaced.' : 'AI provider connected.';
   });
