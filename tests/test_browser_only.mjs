@@ -36,12 +36,54 @@ try {
   const worker = context.serviceWorkers()[0] || await context.waitForEvent('serviceworker');
   const options = await context.newPage();
   options.setDefaultTimeout(8000);
+  await options.addInitScript(() => {
+    Object.defineProperty(navigator, 'languages', {configurable: true, value: ['fr-CA', 'pt-BR', 'pt-PT', 'pl-PL', 'de']});
+  });
   await options.goto(new URL('options.html', worker.url()).href);
   await options.locator('[data-step="languages"]').waitFor();
+  const suggestion = options.getByRole('button', {name: /Suggested by your browser/});
+  assert.deepEqual(await suggestion.locator('span.preset-title, .preset-sub').allInnerTexts(),
+    ['French', '→ Portuguese + Polish']);
+  assert.equal(await options.inputValue('#lang-target1'), 'ar');
+  await suggestion.click();
+  assert.equal(await options.inputValue('#lang-source'), 'fr');
+  assert.equal(await options.inputValue('#lang-target1'), 'pt');
+  assert.equal(await options.inputValue('#lang-target2-custom'), 'Polish');
+  assert.equal(await options.inputValue('#lang-explanation'), 'fr');
+  assert.equal(await options.inputValue('#doc-name'), 'French expressions (Portuguese + Polish · French)');
+  assert.equal(await suggestion.getAttribute('aria-pressed'), 'true');
+  await options.click('[data-preset="en-ar-en"]');
+  assert.deepEqual(await suggestion.locator('span.preset-title, .preset-sub').allInnerTexts(),
+    ['English', '→ French + Portuguese']);
+  assert.equal(await options.inputValue('#lang-target1'), 'ar');
+  await options.evaluate(() => {
+    Object.defineProperty(navigator, 'languages', {value: ['en-US', 'en-GB']});
+    window.dispatchEvent(new Event('languagechange'));
+  });
+  assert.equal(await suggestion.isVisible(), false);
+  await options.click('[data-preset="es-en"]');
+  assert.equal(await suggestion.getAttribute('data-preset'), 'es-en');
+  assert.equal(await options.getByRole('button', {name: /Spanish.*English/}).count(), 1);
+  await options.click('[data-preset="fr-ar-en"]');
+  await suggestion.click();
+  assert.equal(await suggestion.getAttribute('data-preset'), 'fr-en');
+  await options.click('[data-preset="ja-en"]');
+  assert.equal(await options.inputValue('#lang-source'), 'ja');
+  await options.click('[data-preset="fr-en"]');
+  assert.equal(await options.inputValue('#lang-source'), 'fr');
+  assert.equal(await options.inputValue('#lang-explanation'), 'fr');
+  assert.equal(await suggestion.getAttribute('aria-pressed'), 'true');
+  assert.equal(await options.inputValue('#lang-target1'), 'en');
+  assert.equal(await options.inputValue('#lang-target2'), '');
+  await options.click('#save-languages');
+  await options.locator('[data-step="provider"]').waitFor();
   await options.emulateMedia({colorScheme: 'dark'});
   await options.waitForFunction(() => document.documentElement.dataset.theme === 'dark');
   await options.selectOption('#theme', 'light');
   await options.reload();
+  await options.click('#provider-back');
+  assert.equal(await options.inputValue('#lang-target1'), 'en');
+  assert.equal(await options.inputValue('#lang-target2'), '');
   assert.equal(await options.inputValue('#theme'), 'light');
   assert.equal(await options.evaluate(() => getComputedStyle(document.body).colorScheme), 'light');
   await options.selectOption('#theme', 'dark');
@@ -50,7 +92,7 @@ try {
   await options.selectOption('#theme', 'system');
   await options.click('[data-preset="es-en"]');
   await options.click('#save-languages');
-  await options.click('#provider-back');
+  await options.click('#return-languages');
   assert.equal(await options.getAttribute('[data-preset="es-en"]', 'aria-pressed'), 'true');
   await options.click('[data-preset="fr-ar-en"]');
   await options.click('#save-languages');
@@ -79,8 +121,9 @@ try {
     };
   });
   await options.getByLabel('Gemini API key').fill('test.gemini.key');
-  await options.getByRole('button', {name: 'Connect provider'}).click();
+  await options.getByRole('button', {name: 'Connect Gemini'}).click();
   await options.locator('[data-step=doc]').waitFor();
+  assert.equal(await suggestion.isVisible(), false);
   await options.reload();
   await options.click('#setup-back');
   await options.getByText('Gemini connected.', {exact: true}).waitFor();
@@ -110,9 +153,14 @@ try {
   await worker.evaluate(async url => {
     fixture.calls.length = 0;
     fixture.layout = 5;
+    await chrome.storage.local.set({captureStatus: 'Capture queued (12345678).'});
     const tabs = await chrome.tabs.query({});
     await globalThis.captureFixture(tabs.find(tab => tab.url === url));
   }, url);
+  const warning = options.getByRole('button', {name: 'Review queue'});
+  await warning.waitFor();
+  assert.equal(await options.locator('#capture-panel').isVisible(), false);
+  await warning.click();
   await options.getByText(/needs a compatible receiver/).waitFor();
   assert.deepEqual(await worker.evaluate(() => fixture.calls.map(call => call.kind)), ['Gemini', 'GET']);
   assert.equal(await options.locator('#pending-count').textContent(), '1');
@@ -120,9 +168,14 @@ try {
   await worker.evaluate(() => { fixture.layout = 6; fixture.fail = true; });
   await options.getByRole('button', {name: 'Retry queued work'}).click();
   await options.getByText(/receiver is unavailable/).waitFor();
+  await options.click('#tab-home');
+  assert.equal(await warning.isVisible(), false);
+  assert.equal(await options.locator('#capture-panel').isVisible(), false);
+  await options.click('#tab-advanced');
   await worker.evaluate(() => { fixture.fail = false; });
   await options.getByRole('button', {name: 'Retry queued work'}).click();
   await options.getByText('Last capture saved to Google Docs.').waitFor();
+  assert.equal(await options.locator('#capture-result').innerText(), '');
   const calls = await worker.evaluate(() => fixture.calls);
   assert.deepEqual(calls.map(call => call.kind), ['Gemini', 'GET', 'GET', 'POST', 'GET', 'POST']);
   const failed = calls[3].body;
@@ -136,6 +189,9 @@ try {
     String(saved.source.playback_seconds));
   assert.equal(new URL(saved.source.page_url).hash, '#scene');
   assert.equal(await options.locator('#pending-count').textContent(), '0');
+  await options.click('#tab-home');
+  assert.equal(await options.locator('#capture-panel').isVisible(), false);
+  assert.equal(await warning.isVisible(), false);
   console.log('Browser edition: Gemini, receiver validation, layout rejection, durable retry, and timestamped save verified.');
 } finally {
   await context?.close();

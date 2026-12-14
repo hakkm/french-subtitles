@@ -32,8 +32,8 @@
 
     <section id="setup-stepper" class="setup-intro" aria-label="Initial setup progress" hidden>
       <ol class="stepper-bar">
-        <li id="step-languages">1 &nbsp; Languages</li>
-        <li id="step-provider">2 &nbsp; Translation</li>
+        <li id="step-languages"><button id="return-languages" type="button" disabled>1 &nbsp; Languages</button></li>
+        <li id="step-provider"><button id="return-provider" type="button" disabled>2 &nbsp; Translation</button></li>
         <li id="step-doc">3 &nbsp; Google Docs</li>
       </ol>
     </section>
@@ -48,11 +48,13 @@
           </div>
           <div class="head-actions">
             <a id="document-link" class="text-link" target="_blank" rel="noreferrer" hidden>Open Google Doc</a>
-            <a id="script-link" class="text-link" target="_blank" rel="noreferrer" hidden>Open Apps Script editor</a>
             <button id="new-config-btn" type="button">+ Add notebook</button>
           </div>
         </div>
 
+        <p id="queue-warning" role="status" hidden>
+          A capture needs attention. <button id="review-queue" type="button" class="secondary">Review queue</button>
+        </p>
         <div id="waiting-docs" class="waiting-strip" aria-label="Captures waiting for a Google Doc" hidden>
           <div class="waiting-head">
             <strong>New language detected</strong>
@@ -111,6 +113,17 @@
 
           <form id="languages-form" class="editor-body">
             <div class="preset-pills" role="group" aria-label="Quick language presets">
+              <button type="button" class="preset-card" data-preset="browser" hidden>
+                <span class="preset-title">
+                  <span id="browser-source"></span>
+                </span>
+                <span id="browser-mark" class="sr-only">Suggested by your browser</span>
+                <span class="preset-sub" id="browser-targets"></span>
+              </button>
+              <button type="button" class="preset-card" data-preset="fr-en">
+                <span class="preset-title">French</span>
+                <span class="preset-sub">→ English</span>
+              </button>
               <button type="button" class="preset-card" data-preset="fr-ar-en">
                 <span class="preset-title">French</span>
                 <span class="preset-sub">→ Arabic + English</span>
@@ -177,6 +190,14 @@
               <select id="lang-doc"></select>
             </div>
 
+            <div id="authorize-script" hidden>
+              <p role="status"><strong>Google account connected.</strong> Give the script permission to save entries to your Doc.</p>
+              <ol>
+                <li><a id="script-link" target="_blank" rel="noreferrer">Open Apps Script editor</a> in a new tab.</li>
+                <li>Select <code>setup</code> next to <strong>Run</strong>, then click <strong>Run</strong>.</li>
+                <li>Approve access, then return here and click <strong>Resume Google setup</strong>.</li>
+              </ol>
+            </div>
             <div class="actions editor-actions">
               <div id="auto-setup" class="inline-setup" hidden>
                 <button id="provision" type="button">Create Google Doc and deploy script</button>
@@ -187,7 +208,6 @@
           </form>
           <p id="auto-setup-hint" class="hint setup-note" hidden>
             <span id="enable-api">Before signing in, turn on the Google Apps Script API in <a href="https://script.google.com/home/usersettings" target="_blank" rel="noreferrer">Apps Script settings</a>.</span>
-            <span id="authorize-script">Open the Apps Script editor, select <code>setup</code> and click Run. Approve access, then return here to resume.</span>
           </p>
           <div id="doc-selector" class="sr-only" hidden>
             <select id="active-doc" aria-label="Active connected Google Doc"></select>
@@ -228,31 +248,54 @@
             <p id="codex-help" class="hint">Sign in with <code>codex login</code> if you haven’t already.</p>
             <div id="gemini-help" hidden>
               <p id="gemini-state" class="hint" role="status"></p>
-              <div id="gemini-key-entry" class="field">
-                <label for="gemini-key">Gemini API key</label>
-                <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from Google AI Studio">
-                <div class="links">
-                  <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Get API key</a>
-                  <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a>
+              <div id="gemini-key-entry">
+                <div class="key-guide">
+                  <a class="studio-guide" href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer" aria-labelledby="studio-link">
+                    <div class="guide-heading">
+                      <span class="guide-number">1</span>
+                      <span id="studio-link">Open Google AI Studio <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 12 13 3M5 3h8v8"/></svg></span>
+                    </div>
+                    <p>Sign in. Use an existing key or choose <strong>Create API key</strong> and select a project.</p>
+                    <div class="key-example" aria-hidden="true">
+                      <span>API keys</span>
+                      <span class="example-action">+ Create API key</span>
+                    </div>
+                  </a>
+                  <div>
+                    <div class="guide-heading"><span class="guide-number">2</span>Copy the key</div>
+                    <p>Click the copy icon next to your key, then return to this tab.</p>
+                    <div class="key-example" aria-hidden="true">
+                      <span class="example-key">•••• •••• ••••</span>
+                      <span class="example-copy">
+                        <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8">
+                          <rect x="8" y="8" width="13" height="13" rx="2"/><path d="M16 5V4a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h1"/>
+                        </svg>
+                      </span>
+                      <svg class="example-pointer" width="20" height="24" viewBox="0 0 20 24" fill="currentColor" stroke="var(--surface)" stroke-width="1.5"><path d="M2 2l15 11-7 1-4 7z"/></svg>
+                    </div>
+                  </div>
+                </div>
+                <div class="field">
+                  <label class="guide-heading" for="gemini-key"><span class="guide-number" aria-hidden="true">3</span>Paste your Gemini API key</label>
+                  <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from Google AI Studio" aria-describedby="key-privacy">
+                  <small id="key-privacy">Your key is saved on this device and sent to Google for Gemini requests. <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a></small>
                 </div>
               </div>
             </div>
+            <output id="provider-result" class="banner-output"></output>
             <div class="actions">
+              <button id="provider-back" class="ghost setup-only" type="button">← Back to languages</button>
               <button id="connect-provider" type="submit">Connect provider</button>
               <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
               <button id="cancel-gemini-key" class="ghost" type="button" hidden>Cancel</button>
+              <button id="provider-next" class="setup-only" type="button">Continue to Google Docs</button>
             </div>
-            <div class="setup-only actions">
-              <button id="provider-back" class="ghost" type="button">← Back to languages</button>
-              <button id="provider-next" type="button">Continue to Google Docs</button>
-            </div>
-            <output id="provider-result" class="banner-output"></output>
           </form>
         </section>
 
         <section id="capture-panel" class="section-block" aria-labelledby="capture-title">
           <div class="section-head compact">
-            <h2 id="capture-title">Capture queue</h2>
+            <h2 id="capture-title" tabindex="-1">Capture queue</h2>
           </div>
           <dl id="queue" class="queue" aria-label="Capture queue counts" hidden>
             <div><dt>Queued</dt><dd id="queued-count">0</dd></div>

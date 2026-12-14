@@ -68,17 +68,16 @@ export async function capture(tab) {
 async function runCapture(tab) {
   await chrome.action.setBadgeText({text: '…', tabId: tab.id});
   let message;
-  let badge;
+  let captureStatus = null;
   try {
     message = await capture(tab);
-    badge = '✓';
   } catch (error) {
     message = error.message;
-    badge = '!';
+    captureStatus = {error: message};
   }
-  await chrome.storage.local.set({captureStatus: message});
+  await chrome.storage.local.set({captureStatus});
   await chrome.action.setTitle({title: message, tabId: tab.id});
-  await chrome.action.setBadgeText({text: badge, tabId: tab.id});
+  await chrome.action.setBadgeText({text: captureStatus ? '!' : '✓', tabId: tab.id});
 }
 
 chrome.action.onClicked.addListener(tab => { void runCapture(tab); });

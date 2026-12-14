@@ -14,7 +14,8 @@ export async function translate(key, {text, image}, languages) {
     }, 'Gemini is unavailable. Try again later.');
   } catch (error) {
     if (error.status === 429) throw new RequestError('Gemini quota exceeded.', true);
-    if ([400, 401, 403, 404].includes(error.status)) throw new Error('Gemini rejected the request. Check the API key and model access.');
+    if (error.status === 403) throw new Error('Gemini rejected the request. Check project verification in AI Studio and your key’s model access.');
+    if ([400, 401, 404].includes(error.status)) throw new Error('Gemini rejected the request. Check the API key and model access.');
     throw error;
   }
   let row;

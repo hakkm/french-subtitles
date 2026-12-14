@@ -53,7 +53,7 @@ export async function authorizeBrowserGoogle() {
   if (googleWebClientId) return authorizeWebGoogle();
   let result;
   try {
-    result = await chrome.identity.getAuthToken({interactive: true, enableGranularPermissions: true});
+    result = await chrome.identity.getAuthToken({interactive: true, enableGranularPermissions: true, scopes: googleScopes});
   } catch (error) {
     throw new Error(signInError(error));
   }

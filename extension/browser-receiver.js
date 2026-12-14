@@ -45,7 +45,7 @@ export async function receiverPost(endpoint, payload, minLayout = 6) {
   if (result?.retryable === true || result?.error === 'Busy; retry later') {
     throw new RequestError('Google Docs is busy. The capture will be retried.', true);
   }
-  if (result?.error === 'Unauthorized') throw new Error('The receiver rejected the write token.');
+  if (result?.error === 'Unauthorized') throw new RequestError('The receiver rejected the write token.', false, 401);
   if (result?.ok !== true) throw new Error(result?.error || 'The receiver rejected the request. Check the deployment and Docs authorization.');
   if (!current(result, minLayout)) throw new Error(layoutMessage(minLayout));
   return result;

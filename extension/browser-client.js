@@ -10,6 +10,7 @@ const alarm = 'scene-queue';
 const DEFAULT_SETTINGS = Object.freeze({autoDetectSource: true, autoCreateDocs: true});
 let active;
 let running;
+let connectingGemini = false;
 
 function normalizeSettings(input) {
   const value = input && typeof input === 'object' ? input : {};
@@ -552,14 +553,20 @@ async function command(request) {
       return {activeDocId: chosen.id, activeConfigId: target.id, languages: target.languages};
     }
     case 'set_provider': {
-      const key = request.key || sceneGeminiKey;
-      if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
-        throw new Error('Paste your Gemini API key from Google AI Studio.');
+      if (connectingGemini) throw new Error('Gemini setup is already running.');
+      connectingGemini = true;
+      try {
+        const key = request.key || sceneGeminiKey;
+        if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
+          throw new Error('Paste your Gemini API key from Google AI Studio.');
+        }
+        await translate(key, {text: spec.sampleText}, languages);
+        await local.set({sceneGeminiKey: key});
+        void runQueue();
+        return {};
+      } finally {
+        connectingGemini = false;
       }
-      await translate(key, {text: spec.sampleText}, languages);
-      await local.set({sceneGeminiKey: key});
-      void runQueue();
-      return {};
     }
     case 'connect_google': {
       const {endpoint, key, name, configId} = request;
@@ -575,9 +582,8 @@ async function command(request) {
     }
     case 'provision_google': {
       const docLanguages = normalizeLanguages(request.languages || languages);
-      await provisionGoogle(deployment => activateDeployment(deployment, request.configId),
+      return provisionGoogle(deployment => activateDeployment(deployment, request.configId),
         request.accessToken, docLanguages, request.name);
-      return {};
     }
     case 'retry':
       if (running) await running;

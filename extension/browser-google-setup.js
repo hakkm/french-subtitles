@@ -103,12 +103,15 @@ export async function provisionGoogle(connect, accessToken, languages, customNam
       const status = await receiverStatus(draft.endpoint, spec.minLayoutVersion);
       if (status.connection_check !== true) throw new Error('Connection verification unavailable.');
       await receiverPost(draft.endpoint, {token: draft.key, check_connection: true}, spec.minLayoutVersion);
-    } catch {
-      throw new Error('Open the Apps Script editor, run setup() and approve access, then resume Google setup.');
+    } catch (error) {
+      // setup() grants access and initializes the newly deployed receiver's write token.
+      if (error.status === 401 || error.status === 403) return {needsAuthorization: true};
+      throw error;
     }
     await connect({endpoint: draft.endpoint, key: draft.key, documentId: draft.documentId,
       name: draft.name || title, languages: draft.languages || activeLanguages});
     await local.remove(draftKey);
+    return {needsAuthorization: false};
   } finally {
     provisioning = false;
   }

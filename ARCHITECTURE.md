@@ -50,4 +50,4 @@ Layout 6 uses a two-column outer table. The expression is on the left. The right
 
 ## External release boundary
 
-The Browser Edition Google OAuth build uses a Web application OAuth client (`SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID`) to create a bound script and deployment under the user's account directly from the browser. See [project context](CONTEXT.md) for verified and pending work.
+The Browser Edition tests a user-supplied Gemini API key before saving it in the browser profile. Google OAuth is used only for Google Docs and Apps Script setup, not for Gemini or Cloud project administration. See [project context](CONTEXT.md) for verified and pending work.

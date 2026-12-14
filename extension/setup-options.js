@@ -7,6 +7,7 @@ const provider = get('provider');
 const langIds = ['source', 'target1', 'target2', 'explanation'];
 const knownCodes = new Set(LANGUAGE_CATALOG.map(item => item.code));
 const PRESETS = {
+  'fr-en': {source: 'fr', target1: 'en', target2: '', explanation: 'fr'},
   'fr-ar-en': {source: 'fr', target1: 'ar', target2: 'en', explanation: 'fr'},
   'en-ar-en': {source: 'en', target1: 'ar', target2: '', explanation: 'en'},
   'es-en': {source: 'es', target1: 'en', target2: '', explanation: ''},
@@ -30,12 +31,16 @@ let editorOpen = false;
 let docNameEdited = false;
 let wasSetupMode = null;
 let currentTab = 'home';
-let sawQueueActivity = false;
 
 let setupStep = '';
 let providerReady = false;
 let setupStarted = false;
 let setupError = '';
+const presetCards = document.querySelectorAll('.preset-card[data-preset]');
+const browserCard = document.querySelector('[data-preset="browser"]');
+const browserMark = get('browser-mark');
+let preferredLanguages = browserLanguages();
+let suggestedCard;
 
 function showStep(step, focus = true) {
   setupStep = step;
@@ -48,6 +53,8 @@ function showStep(step, focus = true) {
   }
   const languages = step === 'languages';
   const doc = step === 'doc';
+  get('return-languages').disabled = step !== 'provider' && !(doc && !setupStarted);
+  get('return-provider').disabled = !doc || setupStarted;
   get('workspaces-title').textContent = languages ? 'Choose your languages'
     : doc ? setupStarted ? 'Finish connecting Google Docs' : 'Connect Google Docs' : 'Notebooks';
   get('workspaces-subtitle').textContent = languages
@@ -58,13 +65,12 @@ function showStep(step, focus = true) {
     : 'Pause on a subtitle or sign, then click Scene Capture in your browser toolbar.';
   get('provider-title').textContent = step ? browserOnly ? 'Connect Gemini' : 'Choose a translator' : 'AI provider';
   get('provider-intro').textContent = browserOnly
-    ? 'Gemini translates captions and reads text from video frames. Your key stays in this browser profile and is sent to Google for requests.'
+    ? 'Gemini uses your API key to translate captions and read text in video frames.'
     : 'Use your existing Codex sign-in or connect a Gemini API key.';
   if (languages) get('save-languages').textContent = 'Continue to translation';
   get('save-languages').classList.toggle('secondary', !step && googleSetupAvailable);
   get('setup-back').hidden = setupStarted;
   get('enable-api').hidden = setupStarted;
-  get('authorize-script').hidden = !setupStarted;
   providerFields();
   if (focus) get(step === 'provider' ? 'provider-title' : 'workspaces-title').focus();
 }
@@ -161,6 +167,28 @@ function renderMiniDocPreview(spec) {
   container.append(makeRow(true), makeRow(false));
 }
 
+function browserLanguages() {
+  const tags = navigator.languages?.length ? navigator.languages : [navigator.language];
+  const names = new Intl.DisplayNames('en', {type: 'language', fallback: 'none'});
+  const languages = new Set();
+  for (const tag of tags) {
+    // Regional and script variants share one notebook language.
+    const code = tag?.split(/[-_]/, 1)[0].toLowerCase();
+    if (!/^[a-z]{2,3}$/.test(code) || ['und', 'mul', 'zxx'].includes(code)) continue;
+    const base = new Intl.Locale(code).language;
+    const language = knownCodes.has(base) ? base : names.of(base);
+    if (language) languages.add(language);
+    // At most one preference can be excluded as the source.
+    if (languages.size === 3) break;
+  }
+  return [...languages];
+}
+
+function browserTargets(source) {
+  const excluded = source.toLowerCase();
+  return preferredLanguages.filter(lang => lang.toLowerCase() !== excluded).slice(0, 2);
+}
+
 function populateLanguageSelects() {
   const extras = {
     source: [{value: 'auto', label: 'Auto-detect'}],
@@ -223,14 +251,35 @@ function setEditorVisibility(open, {expandAdvanced = false} = {}) {
   if (open && expandAdvanced) get('advanced-drawer').open = true;
 }
 
-function syncPresetHighlights(current) {
-  for (const card of document.querySelectorAll('.preset-card[data-preset]')) {
-    const p = PRESETS[card.dataset.preset];
-    const match = p && p.source === current.source && p.target1 === current.target1 &&
-      p.target2 === current.target2 && p.explanation === current.explanation;
-    card.classList.toggle('is-selected', Boolean(match));
-    card.setAttribute('aria-pressed', String(Boolean(match)));
+function syncPresets(current) {
+  const targets = browserTargets(current.source);
+  const [target1, target2 = ''] = targets;
+  suggestedCard = target1 ? browserCard : null;
+  for (const card of presetCards) {
+    if (card === browserCard) continue;
+    const preset = PRESETS[card.dataset.preset];
+    if (preset.source === current.source && preset.target1 === target1 && preset.target2 === target2) {
+      suggestedCard = card;
+    }
+    const selected = preset.source === current.source && preset.target1 === current.target1 &&
+      preset.target2 === current.target2 && (card === suggestedCard || preset.explanation === current.explanation);
+    setPresetSelected(card, selected);
   }
+  browserCard.hidden = suggestedCard !== browserCard;
+  if (!browserCard.hidden) {
+    get('browser-source').textContent = langLabel(current.source);
+    get('browser-targets').textContent = `→ ${targets.map(langLabel).join(' + ')}`;
+  }
+  setPresetSelected(browserCard, !browserCard.hidden && current.target1 === target1 && current.target2 === target2);
+  browserMark.toggleAttribute('hidden', !suggestedCard);
+  if (suggestedCard && !suggestedCard.contains(browserMark)) {
+    suggestedCard.append(browserMark);
+  }
+}
+
+function setPresetSelected(card, selected) {
+  card.classList.toggle('is-selected', selected);
+  card.setAttribute('aria-pressed', String(selected));
 }
 
 function loadConfigIntoForm(config, isNew = false) {
@@ -509,7 +558,7 @@ function updateLanguagePreview() {
     custom.required = isCustom && (field === 'source' || field === 'target1');
   }
   const current = readLanguageForm();
-  syncPresetHighlights(current);
+  syncPresets(current);
   const spec = languageSpec(current);
   const ocrMode = spec.ocrLang === 'fra' ? 'Local OCR (French) + AI fallback'
     : spec.ocrLang === 'eng' ? 'Local OCR (English) + AI fallback'
@@ -542,7 +591,7 @@ function providerFields() {
   get('provider-next').hidden = !canContinue;
   submitBtn.hidden = (gemini && active && !replacingGeminiKey) || (setupStep === 'provider' && canContinue);
   submitBtn.textContent = replacingGeminiKey ? 'Save new key'
-    : gemini && savedGeminiKey ? 'Use saved Gemini key' : 'Connect provider';
+    : gemini && savedGeminiKey ? 'Use saved Gemini key' : gemini ? 'Connect Gemini' : 'Connect provider';
 }
 
 function feedback(id, message, tone = '') {
@@ -553,7 +602,7 @@ function feedback(id, message, tone = '') {
 
 async function refresh() {
   const {captureStatus} = await chrome.storage.local.get('captureStatus');
-  get('capture-result').textContent = captureStatus || '';
+  get('capture-result').textContent = captureStatus?.error || '';
   try {
     const state = await call('status');
     googleSetupNeedsConsent = state.googleSetupNeedsConsent === true;
@@ -615,7 +664,12 @@ async function refresh() {
     providerFields();
     feedback('companion', browserOnly ? 'Browser-only capture' : 'Desktop companion connected.', 'success');
     get('auto-setup').hidden = !state.googleSetupAvailable;
-    get('auto-setup-hint').hidden = !state.googleSetupAvailable;
+    get('auto-setup-hint').hidden = !state.googleSetupAvailable || setupStarted;
+    const authorize = Boolean(state.googleSetupAvailable && state.script &&
+      (!browserOnly || !state.googleSetupNeedsConsent));
+    get('authorize-script').hidden = !authorize;
+    get('new-doc-name-row').hidden = authorize;
+    get('provision').classList.toggle('secondary', authorize);
     get('provision').textContent = state.googleSetupStarted ? 'Resume Google setup'
       : state.googleConnected ? 'Add new Google Doc'
       : browserOnly ? 'Sign in with Google' : 'Create Google Doc and deploy script';
@@ -633,8 +687,9 @@ async function refresh() {
     }
     const needsDocCount = state.queue.needs_doc || 0;
     const activeWorkCount = state.queue.queued + state.queue.processing + state.queue.pending + state.queue.failed;
-    if (activeWorkCount > 0 || state.upload?.message) sawQueueActivity = true;
-    get('capture-panel').classList.toggle('has-items', activeWorkCount > 0 || Boolean(state.upload?.message) || sawQueueActivity);
+    const needsAttention = captureStatus?.error || state.queue.failed ||
+      (activeWorkCount && state.upload?.message && !state.upload.retrying);
+    get('queue-warning').hidden = setupMode || !needsAttention;
     get('needs-doc-count').textContent = needsDocCount;
     get('needs-doc-stat').hidden = needsDocCount === 0;
     get('queue').hidden = false;
@@ -690,17 +745,28 @@ async function runProvision(button, resultId) {
       configId: targetConfigId,
       ...(browserOnly && googleSetupNeedsConsent ? {accessToken: await authorizeBrowserGoogle()} : {})
     };
-    await call('provision_google', fields);
+    const result = await call('provision_google', fields);
+    if (result.needsAuthorization) {
+      return setupStarted ? 'Google is still waiting for approval. Run setup in the editor before resuming.' : '';
+    }
     docNameEdited = false;
     return `Google Doc and Apps Script connected (${docName}).`;
   });
 }
 
 get('reconnect').addEventListener('click', () => void refresh());
-get('provider-back').addEventListener('click', () => showStep('languages'));
+for (const id of ['return-languages', 'provider-back']) {
+  get(id).addEventListener('click', () => showStep('languages'));
+}
+for (const id of ['return-provider', 'setup-back']) {
+  get(id).addEventListener('click', () => showStep('provider'));
+}
 get('provider-next').addEventListener('click', () => showStep('doc'));
-get('setup-back').addEventListener('click', () => showStep('provider'));
 populateLanguageSelects();
+window.addEventListener('languagechange', () => {
+  preferredLanguages = browserLanguages();
+  syncPresets(readLanguageForm());
+});
 for (const field of langIds) {
   get(`lang-${field}`).addEventListener('change', () => {
     feedback('languages-result', '');
@@ -708,12 +774,17 @@ for (const field of langIds) {
   });
   get(`lang-${field}-custom`).addEventListener('input', updateLanguagePreview);
 }
-for (const card of document.querySelectorAll('.preset-card[data-preset]')) {
+for (const card of presetCards) {
   card.addEventListener('click', () => {
-    const preset = PRESETS[card.dataset.preset];
-    if (!preset) return;
-    for (const field of langIds) setLanguageField(field, preset[field]);
-    docNameEdited = false;
+    if (card === suggestedCard) {
+      const [target1, target2 = ''] = browserTargets(readLanguageForm().source);
+      setLanguageField('target1', target1);
+      setLanguageField('target2', target2);
+    } else {
+      const preset = PRESETS[card.dataset.preset];
+      for (const field of langIds) setLanguageField(field, preset[field]);
+      docNameEdited = false;
+    }
     feedback('languages-result', '');
     updateLanguagePreview();
   });
@@ -723,6 +794,10 @@ get('doc-name').addEventListener('input', () => {
 });
 get('tab-home').addEventListener('click', () => setActiveTab('home'));
 get('tab-advanced').addEventListener('click', () => setActiveTab('advanced'));
+get('review-queue').addEventListener('click', () => {
+  setActiveTab('advanced');
+  get('capture-title').focus();
+});
 get('opt-auto-detect').addEventListener('change', event => {
   const checked = event.currentTarget.checked;
   void submit(event.currentTarget, 'languages-result', async () => {
@@ -742,7 +817,7 @@ get('new-config-btn').addEventListener('click', () => {
   loadConfigIntoForm({languages: {source: 'en', target1: 'ar', target2: '', explanation: 'en'}, docId: ''}, true);
   setEditorVisibility(true, {expandAdvanced: manualOnly});
   if (manualOnly) get('google-deployment').open = true;
-  get('workspace-editor').querySelector('.preset-card').focus();
+  get('workspace-editor').querySelector('.preset-card:not([hidden])').focus();
 });
 get('cancel-new-config').addEventListener('click', () => {
   const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];

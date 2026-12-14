@@ -136,3 +136,49 @@ The root client and receiver are the maintained versions. Git commit `e0092d2` r
 The source pipeline tests now exercise the current queue and uploader on every platform. Upload request construction is separate from batch verification. Each receiver must pass a read-only GET for the strictest layout in its batch before any POST. Added tests for mixed layouts and a second incompatible endpoint.
 
 Local verification passed on Linux with 41 Python tests (40 before cleanup, one duplicate wrapper removed and two new tests), the receiver suite, launcher shell syntax, all four Chromium suites including both simulated Google OAuth variants, and a packaged companion status and registration test in a temporary profile. Existing distribution packages were left in place. Live AI, Google Docs writes, KDE capture and Windows/macOS installs were not retested.
+
+## Browser language suggestions — 2026-12-14
+
+Setup and the notebook editor suggest up to two translation languages in browser preference order. Regional variants count once, the source language is skipped, and languages outside the picker use their English names in the custom fields. **Use for translations** updates the draft and preview only. Browser preference changes never overwrite a notebook, its source or its explanation.
+
+Rebuilt the manual Browser Edition. Chromium tests passed under Node 22 for browser-only setup, multilingual notebooks and both simulated Google OAuth variants (isolated builds). Checked regional duplicates, a custom target, source changes, no eligible targets and persistence across reload. A German-locale Chromium profile showed the German suggestion and updated preview; controls fit in light and dark options windows. Live services, other browsers and the desktop companion were not retested. Release ZIPs were not refreshed.
+
+## Google-assisted Gemini setup — 2026-12-14
+
+The Google-enabled Browser Edition offers **Continue with Google** alongside manual key entry. It requests broad Cloud permission only for the automatic route. Setup creates a dedicated project under the user's account without linking billing, enables the required services, and creates a service account and a Gemini-only authorization key. A successful test translation is required before switching keys. Initial Docs setup uses the same consent. Project verification in AI Studio and running Apps Script `setup()` may still require user action. The manual route retains Docs-only consent.
+
+Rebuilt both unpacked Browser Editions. Node 22 Chromium tests passed for browser-only capture, multilingual notebooks and both Google OAuth variants with simulated APIs. Coverage included partial consent, manual fallback, existing-key conflict, rejected unrestricted key, verification and resume after reload, shared approval for Docs, and a guarded capture upload. The local Web OAuth build opened Google's live sign-in page in a clean Chromium profile. Checked the provider controls in light and dark layouts.
+
+Pending: configure or confirm the OAuth client's Cloud APIs and consent scope as described in [the extension guide](extension/README.md#configure-browser-oauth). Live consent, Cloud resource creation, free-tier verification and capture with a generated key remain unverified. No live account was authorized. Release ZIPs were not refreshed.
+
+## Mixed-version extension recovery — 2026-12-14
+
+Options now checks whether the running background worker supports automatic Gemini setup before requesting Cloud consent. When an older worker is still running, **Open extensions** leads to the browser’s Reload control and manual key entry remains available.
+
+Rebuilt both unpacked editions. The Chromium capture, browser-only, multilingual and both simulated Google OAuth test runs passed. In a separate unpacked Chromium profile, simulated an older worker, opened Extensions from the warning, used the developer-mode Reload button and reopened options. **Continue with Google** returned on the Translation step with the saved Spanish → English selection intact. The reported browser profile and live Google provisioning were not tested.
+
+## Guided manual Gemini setup — 2026-12-14
+
+After the reported Cloud project creation failure, removed automatic Gemini provisioning, its Cloud permission and the associated worker-version prompt. Translation now shows an illustrated guide to opening AI Studio, copying a key and pasting it into Scene Capture. Existing saved keys still work. Google sign-in is only for Docs and Apps Script. Previously completed steps are clickable until a Docs deployment is underway. Returning to **1 Languages** from Translation preserves the selection and keeps an unsubmitted key in the form, not in storage.
+
+Rebuilt both unpacked Browser Editions. All five Chromium runs passed: browser-only, multilingual, capture and both simulated Docs OAuth variants. Verified that Gemini setup requests no Google consent, a typed key survives back navigation, and the Docs-only consent, resume and capture flows work with simulated APIs. Checked the guide and controls in light and dark Chromium windows, keyboard navigation back to the selected preset, and the AI Studio link opening Google's sign-in page in a separate tab. Live key creation, translation and Docs saves were not tested. Release ZIPs were not refreshed.
+
+## Browser suggestions in language presets
+
+The browser suggestion now appears as a language card with a small browser icon and the usual selection highlight. Matching pairs reuse an existing card; there is no separate suggestion row. Selecting the marked card preserves the source and explanation.
+
+Rebuilt both unpacked editions. Browser-only, multilingual and both simulated OAuth runs passed. Checked the preset layout in dark and light Chromium windows, selection with the keyboard, duplicate pairs, custom explanations and the case where only the source language is preferred. Other browsers and release ZIPs were not tested or updated.
+
+## Persistent French → English preset
+
+French → English stays available when another source is selected. Refreshed both unpacked Browser Editions. The Chromium browser-only test passed, including switching to Japanese and back and checking the French explanation. Release ZIPs were not refreshed.
+
+Removed the visible browser icon from language presets while retaining the screen-reader label. Refreshed both unpacked editions; Chromium browser-only tests passed. ZIPs unchanged.
+
+## Google Docs authorization guidance
+
+After browser sign-in, pending script authorization shows a Google account confirmation and numbered instructions with the editor link before Resume, rather than an error. Refreshed both unpacked Browser Editions. Chromium browser-only and simulated Web and Chrome OAuth tests passed, including link placement, reload, resume and capture. Live Google authorization and release ZIPs were not checked.
+
+## Capture queue visibility
+
+Settings & queue now owns queue counts and retries. Notebooks shows Review queue for failures requiring action, not automatic retries. Old queued messages no longer appear beside a successful save. Both unpacked editions refreshed. Chromium browser-only, simulated Web OAuth and capture tests passed, including blocked upload, automatic retry, successful save and tab visibility. Live services and release ZIPs not tested.

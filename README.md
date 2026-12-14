@@ -7,9 +7,10 @@ See [project status](PROJECT_STATUS.md) for release scope and verified platforms
 ## Browser-only setup with Gemini
 
 1. Extract the Browser Edition ZIP to a folder. On Windows, use **Extract All**. On the browser's extensions page, enable **Developer mode** and use **Load unpacked** to select the folder that directly contains `manifest.json`.
-2. Open the extension options, choose your **Languages** (e.g. `English → Arabic + English explanation`, or keep the default French preset), and connect your Gemini API key.
-3. Connect an existing Apps Script deployment with its `/exec` URL and write token. With a build configured with a Google Web OAuth client, use **Sign in with Google** to create a new Doc and deployment in Chrome or Brave. See the [browser OAuth setup guide](extension/README.md#configure-browser-oauth).
-4. On a video tab, click the Browser Edition toolbar button. The options page shows queued work and provides a retry button. Settings and queued captures are stored in the browser profile. Leave the extension installed until queued entries are saved.
+2. Open options and choose your **Languages**. The presets include up to two suggested translation languages based on your browser preferences. Review the sample entry and continue.
+3. In **Translation**, open [Google AI Studio](https://aistudio.google.com/api-keys), copy an existing key or create one, then paste it into the extension and click **Connect Gemini**. Select **1 Languages** to revise your choices without losing the key you typed.
+4. Use **Sign in with Google** for Google Docs in a Google-enabled build, or connect a deployment with its `/exec` URL and write token. See the [browser setup guide](extension/README.md#capture-setup).
+5. On a video tab, click the Browser Edition toolbar button. The options page shows queued work and provides a retry button. Settings and queued captures are stored in the browser profile. Leave the extension installed until queued entries are saved.
 
 Run `npm ci` and `npm run build:browser` to build the unpacked Browser Edition in `dist/french-scene-capture-browser`. To build with Google Sign-in enabled, set `SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID` before running `npm run build:browser` (outputs `dist/french-scene-capture-browser-google`).
 
