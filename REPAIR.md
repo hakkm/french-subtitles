@@ -15,4 +15,4 @@ There was also a one-time manual fix. The original table carried a left indent o
 
 Running functions from the editor did not work in the agent's embedded browser: the function list stays "Loading…" because the Monaco worker is blocked by CSP. The migration ran through the verified receiver on the first queued upload instead. `formatDocument()` remains available for a manual run from a normal browser.
 
-Rollback: restore the document's pre-migration version from Docs version history (before 2026-10-25 00:09) first, then redeploy an older version. Legacy writers cannot read the nested-table structure. Backups of the earlier sources are in `backups/` (`GoogleDocs.layout5-merge-bug.gs` is the failing layout-5 build).
+Rollback: restore the document's pre-migration version from Docs version history (before 2026-10-25 00:09) first, then redeploy an older version. Legacy writers cannot read the nested-table structure. Earlier sources are preserved in Git. List them with `git ls-tree -r --name-only e0092d2 backups upgrade` and inspect a file with `git show e0092d2:backups/GoogleDocs.before-layout.gs`. Avoid the broken layout-5 build.

@@ -1,6 +1,6 @@
 # Project status
 
-Updated 2026-12-12.
+Updated 2026-12-14.
 
 ## Multi-Language Scene Capture (`main` / `v1.2.0`)
 
@@ -14,6 +14,6 @@ Updated 2026-12-12.
 ## Verification status
 
 - **Ubuntu (local)**: 40 Python unit tests, the Apps Script receiver suite (1-, 2-, and 3-column layouts, legacy migrations, `create_doc`, and `document_id` routing), `count-finish.mjs` (0 errors, 0 warnings), 3 separate-context UI critique rounds across desktop (light/dark) and 390px phone renders, and all 4 Chromium Playwright suites (`test_browser_only.mjs`, `test_multilang_platforms.mjs`, `test_browser_google_setup.mjs --web`, `test_browser_capture.mjs`) pass.
-- **Releases**: [`v1.2.0`](https://github.com/hakkm/french-subtitles/releases/tag/v1.2.0) ships the flat Google Sign-in Browser Edition ZIP (`french-scene-capture-browser-google.zip`).
+- **Releases**: [`v1.2.0`](https://github.com/hakkm/scene-capture/releases/tag/v1.2.0) ships the flat Google Sign-in Browser Edition ZIP (`french-scene-capture-browser-google.zip`).
 
-Download the browser ZIP from [GitHub Releases](https://github.com/hakkm/french-subtitles/releases). Extract it, open your browser's Extensions page, enable Developer mode, and choose the folder containing `manifest.json` with **Load unpacked**. See the [setup guide](README.md) and [verification history](CONTEXT.md).
+Download the browser ZIP from [GitHub Releases](https://github.com/hakkm/scene-capture/releases). Extract it, open your browser's Extensions page, enable Developer mode, and choose the folder containing `manifest.json` with **Load unpacked**. See the [setup guide](README.md) and [verification history](CONTEXT.md).

@@ -212,6 +212,39 @@ def _saved_docs_and_configs(saved=None):
     return docs, configs, active_config, active_doc
 
 
+def _upload_request(capture_id, row, row_spec, target_cfg):
+    source = row.get('source', {})
+    if isinstance(source, dict):
+        link = timestamped_link(source.get('page_url'), source.get('playback_seconds'))
+        if link:
+            # The receiver uses page_url on general sites and link on YouTube.
+            source = {**source, 'page_url': link, 'link': link}
+    if row_spec['is_legacy_french'] and all(k in row for k in FIELDS):
+        details = [row['arabic'], row['english'], row['explanation']]
+        payload = {**{k: row[k] for k in FIELDS}, 'details': details}
+    else:
+        details = row.get('details') if isinstance(row.get('details'), list) else [
+            row[item['key']] for item in row_spec['details']
+        ]
+        payload = {'expression': row['expression'], 'details': details}
+        if row_spec['is_legacy_french'] and len(details) == 3:
+            payload.update(arabic=details[0], english=details[1], explanation=details[2])
+    payload.update(
+        headers=row_spec['headers'],
+        column_rtl=row_spec['column_rtl'],
+        source_locale=row_spec['source_locale'],
+        token=target_cfg['write_token'],
+        capture_id=capture_id,
+        source=source,
+    )
+    return urllib.request.Request(
+        target_cfg['web_app_url'],
+        data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
+        headers={'Content-Type': 'application/json'},
+        method='POST',
+    )
+
+
 def _upload_pending(config):
     pending = ROOT / 'pending'
     pending.mkdir(exist_ok=True, mode=0o700)
@@ -230,18 +263,17 @@ def _upload_pending(config):
             target_doc = docs_by_id.get(row.get('doc_id')) if row.get('doc_id') else None
             target_cfg = target_doc if target_doc else config
             url = target_cfg['web_app_url']
-            required_by_url[url] = max(required_by_url.get(url, MIN_LAYOUT_VERSION), row_spec['min_layout_version'])
+            # A shared endpoint must support the strictest layout in this batch.
+            receiver, minimum = required_by_url.get(url, (target_cfg, MIN_LAYOUT_VERSION))
+            required_by_url[url] = (receiver, max(minimum, row_spec['min_layout_version']))
             rows.append((path, row, row_spec, target_cfg))
         except Exception as exc:
             rows.append((path, exc, None, config))
-    verified_urls = set()
     started = time.monotonic()
-    for url, min_layout in required_by_url.items():
-        target_cfg = next((cfg for _, row, _, cfg in rows if not isinstance(row, Exception) and cfg['web_app_url'] == url), config)
-        require_current_receiver(target_cfg, min_layout=min_layout)
-        verified_urls.add(url)
-    if not verified_urls:
+    if not required_by_url:
         require_current_receiver(config, min_layout=MIN_LAYOUT_VERSION)
+    for receiver, minimum in required_by_url.values():
+        require_current_receiver(receiver, min_layout=minimum)
     event("batch", "receiver_verification", time.monotonic() - started)
     count = 0
     failures = []
@@ -250,33 +282,7 @@ def _upload_pending(config):
             failures.append(row)
             continue
         try:
-            source = row.get('source', {})
-            if isinstance(source, dict):
-                link = timestamped_link(source.get('page_url'), source.get('playback_seconds'))
-                if link:
-                    # The receiver uses page_url on general sites and link on YouTube.
-                    source = {**source, 'page_url': link, 'link': link}
-            if row_spec['is_legacy_french'] and all(k in row for k in FIELDS):
-                details = [row['arabic'], row['english'], row['explanation']]
-                payload = {**{k: row[k] for k in FIELDS}, 'details': details}
-            else:
-                details = row.get('details') if isinstance(row.get('details'), list) else [
-                    row[item['key']] for item in row_spec['details']
-                ]
-                payload = {'expression': row['expression'], 'details': details}
-                if row_spec['is_legacy_french'] and len(details) == 3:
-                    payload.update(arabic=details[0], english=details[1], explanation=details[2])
-            payload.update(
-                headers=row_spec['headers'],
-                column_rtl=row_spec['column_rtl'],
-                source_locale=row_spec['source_locale'],
-                token=target_cfg['write_token'],
-                capture_id=path.stem,
-                source=source,
-            )
-            request = urllib.request.Request(target_cfg['web_app_url'],
-                        data=json.dumps(payload, ensure_ascii=False).encode('utf-8'),
-                        headers={'Content-Type': 'application/json'}, method='POST')
+            request = _upload_request(path.stem, row, row_spec, target_cfg)
             started = time.monotonic()
             with urllib.request.urlopen(request, timeout=60) as response:
                 result = json.loads(response.read().decode('utf-8'))

@@ -54,8 +54,9 @@ npx playwright install chromium
 node tests/test_browser_capture.mjs
 npm run build:browser
 node tests/test_browser_only.mjs
+node tests/test_multilang_platforms.mjs
 ```
 
 The Chromium tests use Node.js 20+ and synthetic local video.
 
-[CONTEXT.md](CONTEXT.md), [HANDOFF.md](HANDOFF.md), [backups/](backups/), and [upgrade/](upgrade/) record earlier versions and deployment history. Use the root client and receiver for setup.
+See [the CI workflow](.github/workflows/test.yml) for both simulated Google sign-in tests and desktop packaging checks. [CONTEXT.md](CONTEXT.md) records verification results and [REPAIR.md](REPAIR.md) covers migration and rollback.

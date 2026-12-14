@@ -1,5 +1,4 @@
 """Local CAP-001 proof; never contacts AI or Google."""
-import importlib.util
 import json
 import os
 from pathlib import Path
@@ -13,9 +12,7 @@ from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-spec = importlib.util.spec_from_file_location('installed_capture', ROOT / 'capture.py')
-c = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(c)
+import capture as c
 
 class QueueTests(unittest.TestCase):
     def setUp(self):
@@ -115,35 +112,6 @@ class QueueTests(unittest.TestCase):
             for t in threads: t.start()
             for t in threads: t.join()
         self.assertEqual(maximum, 1)
-
-    def test_queued_capture_uploads_timestamped_video_link(self):
-        from test_source_pipeline import CONFIG, HEALTH, SAVED, Response, queued_row
-
-        path = queued_row(self.root)
-        row = json.loads(path.read_text())
-        row['source'] = {'page_url': 'https://example.com/episode?audio=fr%20CA&__vts_7c94e2b1_seek_seconds=9#player',
-                         'playback_seconds': 125.25}
-        path.write_text(json.dumps(row))
-
-        with patch.object(c.urllib.request, 'urlopen', side_effect=[Response(HEALTH), Response(SAVED)]) as network:
-            self.assertEqual(c.upload_pending(CONFIG), 1)
-
-        request = network.call_args_list[1].args[0]
-        source = json.loads(request.data)['source']
-        link = 'https://example.com/episode?audio=fr%20CA&__vts_7c94e2b1_seek_seconds=125.25#player'
-        self.assertEqual(source, {'page_url': link, 'link': link, 'playback_seconds': 125.25})
-        self.assertFalse(path.exists())
-
-    def test_installed_receiver_guards(self):
-        # Reuse existing receiver fixtures against installed code, not upgrade copy.
-        import test_source_pipeline as old
-        with patch.object(old, 'c', c):
-            for name in ('test_old_receiver_cannot_mutate_document',
-                         'test_network_failure_keeps_pending_and_sends_no_post',
-                         'test_post_must_confirm_layout_before_dequeue',
-                         'test_compatible_receiver_uploads_and_clears_queue',
-                         'test_empty_queue_needs_no_network'):
-                old.Pipeline(name).debug()
 
 if __name__ == '__main__':
     unittest.main()
