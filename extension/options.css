@@ -100,7 +100,11 @@ button.seg-btn.is-active { color: var(--accent); border-color: currentColor; }
 #provider-form { max-width: 42rem; margin-top: 1.25rem; }
 #provider-back { margin-right: auto; }
 #provider-back, #setup-back { padding-left: 0; }
-#gemini-state:not(:empty), #provider-choice { margin-bottom: .85rem; }
+#provider-state:not(:empty), #provider-choice, #key-entry > .hint, #gemini_paid-guide { margin-bottom: .85rem; }
+#codex-help ol { margin: .6rem 0; padding-left: 1.4rem; }
+#codex-help li + li, #gemini_paid-guide .field { margin-top: .7rem; }
+#codex-register code { display: block; padding: .45rem; margin: .35rem 0; user-select: all; }
+#model-help { color: var(--muted); }
 .key-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.4rem; margin-bottom: 1.4rem; }
 .key-guide > * { display: flex; flex-direction: column; gap: .6rem; }
 .studio-guide { text-decoration: none; }
@@ -135,7 +139,7 @@ button.seg-btn.is-active { color: var(--accent); border-color: currentColor; }
 .example-key { letter-spacing: .1em; color: var(--muted); }
 .example-copy { padding: .4rem; border-radius: var(--r-sm); outline: 1px solid var(--accent); }
 .example-pointer { position: absolute; bottom: .12rem; right: .55rem; }
-#gemini-key { margin: .3rem 0; }
+#api-key { margin: .3rem 0; }
 .banner-output:empty, .feedback:empty { display: none; }
 #capture-panel { border-top: 1px solid var(--hairline); padding-top: 1.5rem; }
 .section-head {

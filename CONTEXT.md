@@ -182,3 +182,36 @@ After browser sign-in, pending script authorization shows a Google account confi
 ## Capture queue visibility
 
 Settings & queue now owns queue counts and retries. Notebooks shows Review queue for failures requiring action, not automatic retries. Old queued messages no longer appear beside a successful save. Both unpacked editions refreshed. Chromium browser-only, simulated Web OAuth and capture tests passed, including blocked upload, automatic retry, successful save and tab visibility. Live services and release ZIPs not tested.
+
+## Translation provider choice — 2026-12-14
+
+Both Browser Editions offer Gemini, OpenAI and Claude during Translation and in Settings & queue. Gemini remains the browser default and the guide explains how to choose a Free Tier project without billing. Existing Gemini keys work without re-entry. Each provider uses its own saved key; a test translation must succeed before changing providers or replacing a key. There is no automatic paid fallback. The desktop client offers the same API choices and retains Codex CLI sign-in as its default.
+
+Rebuilt both unpacked Browser Editions. All 27 targeted Python tests and five Chromium runs passed (browser-only, multilingual, capture, simulated Chrome and Web OAuth). Checked text and image requests, rejected credentials, switching back to a saved key, existing Gemini profiles, receiver checks and timestamped saves with simulated services. Checked the rendered provider controls and key links in light and dark Chromium windows. Live API calls, live Docs writes and packaged desktop installs were not tested. Release ZIPs unchanged.
+
+## Codex subscription and paid Gemini model selection — 2026-12-14
+
+Browser Edition now offers **OpenAI Codex · ChatGPT subscription** through an optional local companion. The registration command in Options includes the current extension ID and retains the desktop edition’s access. The companion checks for a ChatGPT login rather than an API-key login. Browser queues and Google Docs remain independent of the desktop provider. When Chromium grants permission without enabling native messaging in the running worker, a temporary extension tab handles the connection until that worker restarts.
+
+**Gemini · Paid key & custom model** stores its key and tested model separately from the original free-tier option. Editing the model can reuse the saved paid key. Google determines billing for each project.
+
+Rebuilt both unpacked Browser Editions. All 30 targeted Python tests and five Chromium runs passed. Checked paid model changes, invalid IDs, failed replacements, switching back to the free key, denied desktop permission, API-key login rejection, and text and image routing with simulated translations. Checked the provider forms in light and dark modes. In an isolated Linux Chrome for Testing profile, approved the real native permission prompt, connected the registered source companion to the installed CLI’s ChatGPT sign-in, and verified the temporary tab closed and setup reached Google Docs. No live translations or Docs writes were submitted. Packaged desktop builds, other platforms and release ZIPs were not refreshed or tested.
+
+## Chrome Web Store packaging & publishing kit — 2026-12-16
+
+Prepared the extension for Chrome Web Store (Unlisted launch first) with Google Sign-in enabled:
+
+- **Icons (`extension/icons/icon-{16,32,48,128}.png`)**: Generated via `tools/generate-icons.py` in the options palette (`#285646` Forest Green badge with warm paper subtitle frame; 128×128 uses CWS-standard 96×96 artwork with 16px transparent margin). Wired `"icons"` and `"action.default_icon"` into `extension/manifest.json` and whitelisted `!extension/icons/*.png` in `.gitignore`.
+- **Store build (`tools/build-cws.mjs` / `npm run build:cws`)**: Produces `dist/scene-capture-cws/` and flat archive `dist/scene-capture-cws.zip` (14.33 MB) named **Scene Capture – Video Subtitle Notes** (`version: 1.2.0`), omitting `manifest.key`, `manifest.oauth2`, `README.md`, and `package.json`, while keeping `identity`, `optional_permissions: ["nativeMessaging"]`, `google-receiver.gs`, and the configured Google Web OAuth client ID (resolved from `SCENE_BROWSER_GOOGLE_WEB_CLIENT_ID` or the existing local `dist/french-scene-capture-browser-google/browser-google-config.js`).
+- **Privacy policy & store assets**: Added `PRIVACY.md` at the repo root (accurate to local OCR, `chrome.storage.local`, direct AI provider requests, Google Docs/Apps Script scopes, and Google API Limited Use policy). Rendered 3 24-bit RGB `1280×800` screenshots, `440×280` small promo tile, `128×128` store icon, and copy-paste `SUBMISSION_GUIDE.md` in `dist/cws-assets/` via `tools/generate-cws-assets.py`.
+
+**Verified on Ubuntu (2026-12-16)**:
+- `npm run build:cws` produced a flat 14.33 MB ZIP passing automated CWS manifest/icon/asset checks (MV3, no `key`, valid icon sizes, Web OAuth client ID present).
+- Smoke-loaded `dist/scene-capture-cws` in headless Google Chrome (`--load-extension`) and confirmed the service worker (`background.js`) registered cleanly.
+- Visually inspected generated icons, 3 `1280×800` screenshots, and `440×280` promo tile.
+- `npm run build:browser`, all 45 Python unit tests (`python3 -m unittest discover -s tests`), and the Node Apps Script receiver suite (`node tests/test_receiver_upgrade.js`) passed. Playwright JS suites were not rerun here because the active shell has Node 18 (Playwright requires Node 20+).
+
+**Pending user actions**:
+- Commit and push `PRIVACY.md` (and updated source files) to GitHub so `https://github.com/hakkm/scene-capture/blob/main/PRIVACY.md` is live before submitting to Chrome Web Store.
+- Upload `dist/scene-capture-cws.zip` in the Chrome Web Store Developer Dashboard (Unlisted), copy the newly assigned CWS Item ID, and add `https://<CWS-ITEM-ID>.chromiumapp.org/` to the Google Cloud Web OAuth client's Authorized redirect URIs.
+- Live install + Sign in with Google test from the approved Unlisted Chrome Web Store link; Google OAuth consent screen production verification before switching to Public.

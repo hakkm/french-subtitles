@@ -202,7 +202,7 @@ class LanguageGeneralizationTests(unittest.TestCase):
 
             with mock.patch.object(capture, 'ROOT', root), mock.patch.object(capture, 'notify'), \
                     mock.patch.object(capture, 'kick'), \
-                    mock.patch.object(capture, 'gemini_translate', side_effect=fake_gemini), \
+                    mock.patch.object(capture, 'api_translate', side_effect=fake_gemini), \
                     mock.patch('urllib.request.urlopen', side_effect=fake_urlopen):
                 desktop.save_settings({'provider': 'gemini', 'gemini_key': 'k' * 20})
                 r_en = desktop.command({'operation': 'connect_google',

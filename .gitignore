@@ -10,6 +10,7 @@ expressions.json
 .env*
 .clasp.json
 *.png
+!extension/icons/*.png
 *.jpg
 *.jpeg
 *.webp

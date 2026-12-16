@@ -13,9 +13,9 @@ import sys
 ROOT = Path(__file__).resolve().parent
 NAME = 'net.local.french_subtitles'
 BROWSERS = {
-    'linux': ('google-chrome', 'chromium', 'BraveSoftware/Brave-Browser'),
-    'darwin': ('Google/Chrome', 'Chromium', 'BraveSoftware/Brave-Browser'),
-    'win32': ('Google\\Chrome', 'Chromium', 'BraveSoftware\\Brave-Browser'),
+    'linux': ('google-chrome', 'chromium', 'BraveSoftware/Brave-Browser', 'microsoft-edge'),
+    'darwin': ('Google/Chrome', 'Chromium', 'BraveSoftware/Brave-Browser', 'Microsoft Edge'),
+    'win32': ('Google\\Chrome', 'Chromium', 'BraveSoftware\\Brave-Browser', 'Microsoft\\Edge'),
 }
 
 
@@ -25,7 +25,7 @@ def extension_id():
     return digest.translate(str.maketrans('0123456789abcdef', 'abcdefghijklmnop'))
 
 
-def install(binary, origin):
+def install(binary, origin, codex_origin=None):
     platform = 'linux' if sys.platform.startswith('linux') else sys.platform
     if platform not in BROWSERS:
         raise ValueError('Use Linux, macOS, or Windows.')
@@ -47,8 +47,12 @@ def install(binary, origin):
         main = shlex.quote(str(ROOT / 'desktop.py'))
         executable.write_text(f'#!/bin/sh\nexec {shlex.quote(sys.executable)} {main} "$@"\n', encoding='utf-8')
         executable.chmod(0o700)
+    origins = [origin]
+    if codex_origin and codex_origin != origin:
+        origins.append(codex_origin)
     manifest = {'name': NAME, 'description': 'French Scene Capture desktop companion',
-                'path': str(executable), 'type': 'stdio', 'allowed_origins': [f'chrome-extension://{origin}/']}
+                'path': str(executable), 'type': 'stdio',
+                'allowed_origins': [f'chrome-extension://{item}/' for item in origins]}
     for browser in BROWSERS[platform]:
         if platform == 'win32':
             import winreg
@@ -68,12 +72,14 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--binary', type=Path)
     parser.add_argument('--extension-id', default=extension_id())
+    parser.add_argument('--codex-extension-id', help='Also allow this Browser Edition to use the local Codex CLI.')
     args = parser.parse_args(argv)
-    if not re.fullmatch('[a-p]{32}', args.extension_id):
+    if not re.fullmatch('[a-p]{32}', args.extension_id) or (
+            args.codex_extension_id is not None and not re.fullmatch('[a-p]{32}', args.codex_extension_id)):
         parser.error('Choose a valid Chrome extension ID.')
     try:
         binary = args.binary or (Path(sys.executable) if getattr(sys, 'frozen', False) else None)
-        install(binary, args.extension_id)
+        install(binary, args.extension_id, args.codex_extension_id)
     except (ValueError, OSError) as exc:
         parser.error(str(exc))
 

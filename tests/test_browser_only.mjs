@@ -9,7 +9,8 @@ const root = await mkdtemp(path.join(os.tmpdir(), 'scene-browser-only-'));
 const extension = path.join(root, 'extension');
 await cp('dist/french-scene-capture-browser', extension, {recursive: true});
 await appendFile(path.join(extension, 'background.js'),
-  "\nimport {capture} from './capture-background.js';\nglobalThis.captureFixture = capture;\n");
+  "\nimport {capture} from './capture-background.js';\nglobalThis.captureFixture = capture;\n" +
+  "import {enqueueBrowser} from './browser-client.js';\nglobalThis.enqueueFixture = enqueueBrowser;\n");
 const server = http.createServer((req, res) => {
   res.writeHead(200, {'Content-Type': 'text/html'});
   res.end(`<title>Sample film</title><video width="640" height="360" muted></video>
@@ -96,21 +97,61 @@ try {
   assert.equal(await options.getAttribute('[data-preset="es-en"]', 'aria-pressed'), 'true');
   await options.click('[data-preset="fr-ar-en"]');
   await options.click('#save-languages');
-  assert.equal(await options.locator('#provider-choice').isVisible(), false);
+  const provider = options.getByLabel('Provider', {exact: true});
+  assert.equal(await provider.inputValue(), 'gemini');
+  assert.match(await provider.locator('option:checked').innerText(), /free tier/i);
+  await provider.selectOption('codex');
+  assert.equal(await options.locator('#api-key').isVisible(), false);
+  assert.ok((await options.innerText('#codex-command')).endsWith(new URL(worker.url()).hostname));
+  await options.evaluate(() => {
+    chrome.permissions.request = async ({permissions}) => {
+      if (permissions.join() !== 'nativeMessaging') throw new Error('Unexpected permission');
+      return false;
+    };
+  });
+  await options.click('#connect-provider');
+  await options.getByText(/Codex needs permission/).waitFor();
+  await provider.selectOption('gemini');
+  await options.getByLabel('Gemini API key').fill('unsubmitted');
+  await provider.selectOption('openai');
+  assert.equal(await options.getByLabel('OpenAI API key').inputValue(), '');
+  assert.equal(await options.locator('#gemini-guide').isVisible(), false);
+  await provider.selectOption('gemini');
+  await options.getByText(/For free usage/).waitFor();
   assert.ok(await worker.evaluate(() => !chrome.runtime.getManifest().permissions.includes('nativeMessaging')));
   await worker.evaluate(() => {
     globalThis.fixture = {layout: 6, fail: false, calls: []};
     globalThis.fetch = async (url, options) => {
       const {hostname} = new URL(url);
       if (hostname === 'generativelanguage.googleapis.com') {
-        fixture.calls.push({kind: 'Gemini', body: JSON.parse(options.body)});
-        if (!['test.gemini.key', 'new.test.gemini.key'].includes(options.headers['x-goog-api-key'])) {
+        const path = new URL(url).pathname;
+        const paid = ['/v1beta/models/gemini-test-pro:generateContent', '/v1beta/models/gemini-test-flash:generateContent'].includes(path);
+        const valid = paid ? ['paid.test'] : path === '/v1beta/models/gemini-3.5-flash-lite:generateContent'
+          ? ['test.gemini.key', 'new.test.gemini.key'] : [];
+        fixture.calls.push({kind: paid ? 'Paid Gemini' : 'Gemini', path, body: JSON.parse(options.body)});
+        if (!valid.includes(options.headers['x-goog-api-key'])) {
           return new Response('', {status: 403});
         }
         return Response.json({candidates: [{content: {parts: [{text: JSON.stringify({
           found: true, expression: 'intentionally different', arabic: 'هيا', english: 'Let’s go.',
           explanation: 'Invitation à partir.'
         })}]}}]});
+      }
+      if (hostname === 'api.openai.com' || hostname === 'api.anthropic.com') {
+        const body = JSON.parse(options.body);
+        const openai = hostname === 'api.openai.com';
+        const headers = options.headers;
+        const valid = openai
+          ? headers.Authorization === 'Bearer test.openai' && !headers['x-api-key']
+          : headers['x-api-key'] === 'test.anthropic' && !headers.Authorization && headers['anthropic-version'];
+        if (!valid || headers['x-goog-api-key']) return new Response('', {status: 401});
+        const content = body.messages[0].content;
+        const schema = openai ? body.response_format.json_schema.schema : body.output_config.format.schema;
+        const image = openai ? content[1]?.image_url.url : content[1]?.source.data;
+        fixture.calls.push({kind: openai ? 'OpenAI' : 'Claude', image: Boolean(image), required: schema.required});
+        const text = JSON.stringify({found: true, detected_language: 'fr', expression: 'Bonjour.',
+          target1: 'مرحبا', target2: 'Hello.', explanation: 'Salutation.'});
+        return Response.json(openai ? {choices: [{message: {content: text}}]} : {content: [{type: 'text', text}]});
       }
       if (hostname !== 'script.google.com') throw new Error('Unexpected API destination');
       const method = options.method || 'GET';
@@ -192,7 +233,111 @@ try {
   await options.click('#tab-home');
   assert.equal(await options.locator('#capture-panel').isVisible(), false);
   assert.equal(await warning.isVisible(), false);
-  console.log('Browser edition: Gemini, receiver validation, layout rejection, durable retry, and timestamped save verified.');
+  // An existing Gemini-only installation has no explicit provider selection.
+  await worker.evaluate(() => chrome.storage.local.remove('sceneProvider'));
+  await options.reload();
+  await options.click('#tab-advanced');
+  await options.getByText('Gemini connected.', {exact: true}).waitFor();
+  await provider.selectOption('openai');
+  await options.getByLabel('OpenAI API key').fill('invalid');
+  await options.click('#connect-provider');
+  await options.getByText(/OpenAI rejected/).waitFor();
+  await options.reload();
+  await options.click('#tab-advanced');
+  assert.equal(await provider.inputValue(), 'gemini');
+  const image = await options.evaluate(() => document.createElement('canvas').toDataURL('image/jpeg'));
+  for (const [id, name] of [['openai', 'OpenAI'], ['anthropic', 'Claude']]) {
+    await provider.selectOption(id);
+    await options.getByLabel(`${name} API key`).fill(`test.${id}`);
+    await options.getByRole('button', {name: `Connect ${name}`}).click();
+    await options.getByText(`${name} connected.`, {exact: true}).waitFor();
+    await options.reload();
+    await options.click('#tab-advanced');
+    assert.equal(await provider.inputValue(), id);
+    await options.getByText(`${name} connected.`, {exact: true}).waitFor();
+    for (const input of [{text: 'Salut.'}, {image}]) {
+      const {id: jobId} = await worker.evaluate(input => {
+        fixture.calls.length = 0;
+        return enqueueFixture({input, source: {title: 'Film', playback_seconds: 12}});
+      }, input);
+      await options.waitForFunction(async id => !(await chrome.storage.local.get(id))[id], `sceneJob:${jobId}`);
+      const result = await worker.evaluate(() => fixture.calls);
+      assert.deepEqual(result.map(call => call.kind), [name, 'GET', 'POST']);
+      assert.equal(result[0].image, Boolean(input.image));
+      assert.ok(result[0].required.includes('detected_language'));
+      assert.equal(result[2].body.expression, input.text || 'Bonjour.');
+      assert.equal(result[2].body.english, 'Hello.');
+      assert.equal(result[2].body.source.playback_seconds, 12);
+    }
+  }
+  for (const [id, name] of [['openai', 'OpenAI'], ['gemini', 'Gemini']]) {
+    await provider.selectOption(id);
+    await options.getByRole('button', {name: `Use saved ${name} key`}).click();
+    await options.getByText(`${name} connected.`, {exact: true}).waitFor();
+  }
+  await provider.selectOption('gemini_paid');
+  const model = options.getByLabel('Gemini model ID');
+  const paidKey = options.getByLabel('Paid Gemini API key');
+  assert.equal(await paidKey.inputValue(), '');
+  await paidKey.fill('paid.test');
+  await model.fill('gemini-test/../../other?key=bad');
+  await options.click('#connect-provider');
+  await options.getByText(/Enter a Gemini model ID/).waitFor();
+  await model.fill('models/gemini-test-pro');
+  await options.click('#connect-provider');
+  await options.getByText('Paid Gemini connected: gemini-test-pro.').waitFor();
+  await model.fill('gemini-unavailable');
+  await options.click('#connect-provider');
+  await options.getByText(/Paid Gemini rejected/).waitFor();
+  await options.reload();
+  await options.click('#tab-advanced');
+  assert.equal(await model.inputValue(), 'gemini-test-pro');
+  await model.fill('gemini-test-flash');
+  await options.getByRole('button', {name: 'Test and save model'}).click();
+  await options.getByText('Paid Gemini connected: gemini-test-flash.').waitFor();
+  const captureWith = async input => {
+    const {id} = await worker.evaluate(input => {
+      fixture.calls.length = 0;
+      return enqueueFixture({input, source: {title: 'Film', playback_seconds: 12}});
+    }, input);
+    await options.waitForFunction(async key => !(await chrome.storage.local.get(key))[key], `sceneJob:${id}`);
+    return worker.evaluate(() => fixture.calls.map(({kind}) => kind));
+  };
+  assert.deepEqual(await captureWith({image}), ['Paid Gemini', 'GET', 'POST']);
+  assert.equal(await worker.evaluate(() => fixture.calls[0].path), '/v1beta/models/gemini-test-flash:generateContent');
+  await provider.selectOption('codex');
+  await options.evaluate(() => { chrome.permissions.request = async () => true; });
+  await worker.evaluate(() => {
+    chrome.permissions.contains = async () => true;
+    chrome.runtime.connectNative = () => {
+      let reply;
+      return {
+        onDisconnect: {addListener() {}}, disconnect() {},
+        onMessage: {addListener(listener) { reply = listener; }},
+        postMessage(request) {
+          if (request.operation === 'check_codex') return reply({ok: true});
+          if (request.operation !== 'translate_codex' || Object.keys(request).sort().join() !== 'input,languages,operation') {
+            throw new Error('Unexpected data sent to the companion');
+          }
+          fixture.calls.push({kind: request.input.image ? 'Codex image' : 'Codex text'});
+          reply({ok: true, row: {found: true, expression: 'Salut.', arabic: 'مرحبا',
+            english: 'Hi!', explanation: 'Salutation.', detected_language: 'fr'}});
+        }
+      };
+    };
+  });
+  await options.click('#connect-provider');
+  await options.getByText('Codex connected.', {exact: true}).waitFor();
+  await options.reload();
+  await options.click('#tab-advanced');
+  assert.equal(await provider.inputValue(), 'codex');
+  assert.deepEqual(await captureWith({text: 'Salut.'}), ['Codex text', 'GET', 'POST']);
+  assert.deepEqual(await captureWith({image}), ['Codex image', 'GET', 'POST']);
+  await provider.selectOption('gemini');
+  await options.getByRole('button', {name: 'Use saved Gemini key'}).click();
+  await options.getByText('Gemini connected.', {exact: true}).waitFor();
+  assert.deepEqual(await captureWith({text: 'Bonjour.'}), ['Gemini', 'GET', 'POST']);
+  console.log('Browser edition: free and custom Gemini, Codex, OpenAI, Claude, vision, key isolation, retries and timestamped saves passed.');
 } finally {
   await context?.close();
   server.close();

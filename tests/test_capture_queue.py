@@ -91,7 +91,7 @@ class QueueTests(unittest.TestCase):
                 result.write_text(payload if isinstance(payload,str) else json.dumps(payload), encoding='utf-8')
                 self.assertIn('anywhere', kwargs['input'].decode())
                 return SimpleNamespace(returncode=0)
-            with patch.object(c, 'codex_program', return_value='codex'), patch.object(c.subprocess, 'run', side_effect=execute):
+            with patch.object(c, 'codex_subscription', return_value=('codex', {})), patch.object(c.subprocess, 'run', side_effect=execute):
                 if isinstance(payload,str) or 'arabic' not in payload or (payload['found'] and not payload['arabic']):
                     with self.assertRaises((RuntimeError, json.JSONDecodeError)):
                         c.translate(job, metadata)

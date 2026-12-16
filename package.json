@@ -3,7 +3,8 @@
   "private": true,
   "scripts": {
     "build:extension": "node tools/build-extension.mjs",
-    "build:browser": "node tools/build-browser-only.mjs"
+    "build:browser": "node tools/build-browser-only.mjs",
+    "build:cws": "node tools/build-cws.mjs"
   },
   "dependencies": {
     "@tesseract.js-data/eng": "1.0.0",

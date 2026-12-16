@@ -1,4 +1,5 @@
 import {browserOnly, captureRequest} from './capture-client.js';
+import {apiProviders, freeGeminiModel} from './browser-translation.js';
 import {authorizeBrowserGoogle} from './browser-google-auth.js';
 import {LANGUAGE_CATALOG, languageInfo, languageSpec, normalizeLanguages} from './languages.js';
 
@@ -16,8 +17,10 @@ const PRESETS = {
 
 let initialized = false;
 let activeProvider;
-let savedGeminiKey = false;
-let replacingGeminiKey = false;
+let savedKeys = {};
+let savedGeminiModel = '';
+const model = get('gemini-model');
+let replacingKey = false;
 let googleSetupNeedsConsent = false;
 let googleSetupAvailable = false;
 let connectedDocs = [];
@@ -63,10 +66,7 @@ function showStep(step, focus = true) {
       ? 'Your notebook saves each expression, its translations and a link back to the scene.'
       : 'Enter the web app URL and write token from your Google Apps Script deployment.')
     : 'Pause on a subtitle or sign, then click Scene Capture in your browser toolbar.';
-  get('provider-title').textContent = step ? browserOnly ? 'Connect Gemini' : 'Choose a translator' : 'AI provider';
-  get('provider-intro').textContent = browserOnly
-    ? 'Gemini uses your API key to translate captions and read text in video frames.'
-    : 'Use your existing Codex sign-in or connect a Gemini API key.';
+  get('provider-title').textContent = step ? 'Choose a translator' : 'AI provider';
   if (languages) get('save-languages').textContent = 'Continue to translation';
   get('save-languages').classList.toggle('secondary', !step && googleSetupAvailable);
   get('setup-back').hidden = setupStarted;
@@ -573,25 +573,38 @@ function updateLanguagePreview() {
 }
 
 function providerFields() {
-  const gemini = provider.value === 'gemini';
-  const active = savedGeminiKey && activeProvider === 'gemini';
-  const enterKey = gemini && (!savedGeminiKey || replacingGeminiKey);
-  const key = get('gemini-key');
-  get('gemini-help').hidden = !gemini;
-  get('codex-help').hidden = gemini;
-  get('gemini-key-entry').hidden = !enterKey;
+  const selected = provider.value;
+  const api = apiProviders[selected];
+  const name = api?.name || 'Codex';
+  const active = providerReady && selected === activeProvider;
+  const saved = savedKeys[selected];
+  const enterKey = Boolean(api && (!saved || replacingKey));
+  const paidGemini = selected === 'gemini_paid';
+  model.disabled = !paidGemini;
+  model.required = paidGemini;
+  const modelChanged = paidGemini && saved && model.value.trim() !== savedGeminiModel;
+  const key = get('api-key');
+  get('codex-help').hidden = Boolean(api);
+  get('key-entry').hidden = !enterKey;
+  for (const id of Object.keys(apiProviders)) get(`${id}-guide`).hidden = selected !== id;
+  get('key-step').hidden = get('gemini-terms').hidden = selected !== 'gemini';
+  get('key-label').textContent = `Paste your ${name} API key`;
   key.disabled = !enterKey;
   key.required = enterKey;
-  get('replace-gemini-key').hidden = !gemini || !savedGeminiKey || replacingGeminiKey;
-  get('cancel-gemini-key').hidden = !gemini || !replacingGeminiKey;
-  feedback('gemini-state', active ? 'Gemini connected.' : savedGeminiKey ? 'Gemini key saved.' : '',
+  get('replace-key').hidden = !saved || replacingKey;
+  get('replace-key').textContent = `Replace ${name} key`;
+  get('cancel-key').hidden = !replacingKey;
+  const current = apiProviders[activeProvider]?.name || 'Codex';
+  feedback('provider-state', active && paidGemini ? `${name} connected: ${savedGeminiModel}.` :
+    active && (api || browserOnly) ? `${name} connected.` :
+    providerReady && !active ? `${current} is still active until you connect ${name}.` : '',
     active ? 'success' : '');
-  const submitBtn = get('connect-provider');
-  const canContinue = providerReady && provider.value === activeProvider && !replacingGeminiKey;
+  const canContinue = active && !replacingKey && !modelChanged;
   get('provider-next').hidden = !canContinue;
-  submitBtn.hidden = (gemini && active && !replacingGeminiKey) || (setupStep === 'provider' && canContinue);
-  submitBtn.textContent = replacingGeminiKey ? 'Save new key'
-    : gemini && savedGeminiKey ? 'Use saved Gemini key' : gemini ? 'Connect Gemini' : 'Connect provider';
+  const submitBtn = get('connect-provider');
+  submitBtn.hidden = canContinue && (Boolean(api) || setupStep === 'provider');
+  submitBtn.textContent = replacingKey ? 'Save new key' : modelChanged ? 'Test and save model'
+    : saved ? `Use saved ${name} key` : `Connect ${name}`;
 }
 
 function feedback(id, message, tone = '') {
@@ -608,7 +621,9 @@ async function refresh() {
     googleSetupNeedsConsent = state.googleSetupNeedsConsent === true;
     googleSetupAvailable = state.googleSetupAvailable === true;
     activeProvider = state.provider;
-    savedGeminiKey = state.geminiConnected;
+    savedKeys = state.savedKeys;
+    savedGeminiModel = state.geminiModel || '';
+    if (!savedKeys) throw new Error('Reload the extension or update the desktop companion to choose a provider.');
     connectedDocs = Array.isArray(state.docs) ? state.docs : [];
     activeDocId = state.activeDocId || '';
     savedConfigs = Array.isArray(state.configs) && state.configs.length
@@ -624,7 +639,7 @@ async function refresh() {
     get('auto-create-wrap').classList.toggle('is-disabled', !autoDetect);
     const languages = normalizeLanguages(state.languages);
     await chrome.storage.local.set({sceneLanguages: languages});
-    providerReady = state.provider === 'gemini' ? Boolean(state.geminiConnected) : true;
+    providerReady = activeProvider === 'codex' || Boolean(savedKeys[activeProvider]);
     const docReady = Boolean(state.googleConnected);
     const setupMode = !providerReady || (!docReady && !connectedDocs.length);
     setupStarted = Boolean(state.googleSetupStarted);
@@ -632,6 +647,7 @@ async function refresh() {
     const manualOnly = !googleSetupAvailable;
     if (!initialized) {
       provider.value = state.provider;
+      model.value = savedGeminiModel || freeGeminiModel;
       const activeCfg = savedConfigs.find(c => c.id === activeConfigId) || savedConfigs[0];
       loadConfigIntoForm(activeCfg, false);
       if (manualOnly && !docReady) get('google-deployment').open = true;
@@ -866,50 +882,71 @@ get('active-doc').addEventListener('change', event => {
   });
 });
 
+get('codex-register').hidden = !browserOnly;
+const windows = navigator.platform.startsWith('Win');
+get('codex-command').textContent = `${windows ? '.\\desktop.exe' : './desktop'} --install --codex-extension-id ${chrome.runtime.id}`;
+get('codex-source-command').textContent = `python3 tools/install-companion.py --codex-extension-id ${chrome.runtime.id}`;
+model.addEventListener('input', () => {
+  feedback('provider-result', '');
+  providerFields();
+});
 provider.addEventListener('change', () => {
-  replacingGeminiKey = false;
-  get('gemini-key').value = '';
+  replacingKey = false;
+  model.value = savedGeminiModel || freeGeminiModel;
+  get('api-key').value = '';
   feedback('provider-result', '');
   providerFields();
 });
-if (browserOnly) {
-  provider.querySelector('[value="codex"]').remove();
-  get('provider-choice').hidden = true;
-  providerFields();
-}
-get('provider-form').addEventListener('submit', event => {
+get('provider-form').addEventListener('submit', async event => {
   event.preventDefault();
-  void submit(event.submitter, 'provider-result', async () => {
-    const selected = provider.value;
-    const replaced = replacingGeminiKey;
-    await call('set_provider', {provider: selected, key: get('gemini-key').value.trim()});
-    get('gemini-key').value = '';
-    replacingGeminiKey = false;
-    activeProvider = selected;
-    if (selected === 'gemini') {
-      savedGeminiKey = true;
-      providerFields();
-      if (provider.value === 'gemini') get('replace-gemini-key').focus();
-    }
-    if (setupStep === 'provider' && !replaced && !connectedDocs.length) {
+  const selected = provider.value;
+  const replaced = replacingKey;
+  const key = get('api-key');
+  provider.disabled = model.readOnly = key.readOnly = get('cancel-key').disabled = true;
+  try {
+    await submit(event.submitter, 'provider-result', async () => {
+      if (browserOnly && selected === 'codex' &&
+          !await chrome.permissions.request({permissions: ['nativeMessaging']})) {
+        throw new Error('Codex needs permission to talk to the local companion. Your provider has not changed.');
+      }
+      const settings = {provider: selected};
+      if (!key.disabled) settings.key = key.value.trim();
+      if (selected === 'gemini_paid') settings.model = model.value.trim();
+      await call('set_provider', settings);
+      if (settings.model) {
+        savedGeminiModel = settings.model.replace(/^models\//, '');
+        model.value = savedGeminiModel;
+      }
+      key.value = '';
+      replacingKey = false;
+      activeProvider = selected;
       providerReady = true;
-      showStep('doc');
-    }
-    return replaced ? 'Gemini key replaced.' : 'AI provider connected.';
-  });
+      if (apiProviders[selected]) savedKeys[selected] = true;
+      providerFields();
+      if (setupStep === 'provider' && !replaced && !connectedDocs.length) {
+        showStep('doc');
+      } else if (apiProviders[selected]) {
+        get('replace-key').focus();
+      }
+      return replaced ? `${apiProviders[selected].name} key replaced.` : 'AI provider connected.';
+    });
+  } finally {
+    provider.disabled = model.readOnly = key.readOnly = get('cancel-key').disabled = false;
+  }
 });
-get('replace-gemini-key').addEventListener('click', () => {
-  replacingGeminiKey = true;
+get('replace-key').addEventListener('click', () => {
+  replacingKey = true;
   feedback('provider-result', '');
   providerFields();
-  get('gemini-key').focus();
+  get('api-key').focus();
 });
-get('cancel-gemini-key').addEventListener('click', () => {
-  replacingGeminiKey = false;
-  get('gemini-key').value = '';
+get('cancel-key').addEventListener('click', () => {
+  replacingKey = false;
+  model.value = savedGeminiModel || freeGeminiModel;
+  get('api-key').value = '';
   feedback('provider-result', '');
   providerFields();
-  get('replace-gemini-key').focus();
+  get('replace-key').focus();
 });
 get('provision').addEventListener('click', event => {
   void runProvision(event.currentTarget, 'google-result');
@@ -942,6 +979,6 @@ get('retry').addEventListener('click', event => {
 get('refresh').addEventListener('click', () => { void refresh(); });
 chrome.storage.onChanged.addListener(changes => {
   if ('captureStatus' in changes || (browserOnly && Object.keys(changes).some(
-    key => key.startsWith('sceneJob:') || ['sceneGeminiKey', 'sceneDeployment', 'sceneDocs', 'sceneActiveDocId', 'sceneConfigs', 'sceneActiveConfigId', 'sceneSettings', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
+    key => key.startsWith('sceneJob:') || ['sceneProvider', 'sceneGeminiModel', 'sceneDeployment', 'sceneDocs', 'sceneActiveDocId', 'sceneConfigs', 'sceneActiveConfigId', 'sceneSettings', 'sceneLatest', 'sceneUpload', 'sceneLanguages'].includes(key)))) void refresh();
 });
 void refresh();

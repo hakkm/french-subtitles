@@ -1,5 +1,5 @@
-import {browserOnly} from './capture-client.js';
-import {translate} from './browser-gemini.js';
+import {browserOnly, codexRequest} from './capture-client.js';
+import {apiProviders, geminiModel, translate} from './browser-translation.js';
 import {docUrl, googleSetupState, provisionGoogle} from './browser-google-setup.js';
 import {captureSource, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
 import {findMatchingConfig, languageInfo, languageSpec, normalizeDetectedLanguage, normalizeLanguages, suggestedLanguagesForDetected, toUploadPayload} from './languages.js';
@@ -10,7 +10,18 @@ const alarm = 'scene-queue';
 const DEFAULT_SETTINGS = Object.freeze({autoDetectSource: true, autoCreateDocs: true});
 let active;
 let running;
-let connectingGemini = false;
+let connectingProvider = false;
+
+const providerFields = ['sceneProvider', 'sceneGeminiModel', ...Object.values(apiProviders).map(api => api.keyField)];
+
+async function translator() {
+  // Profiles created before provider selection stored only sceneGeminiKey.
+  const settings = await local.get(providerFields);
+  const provider = settings.sceneProvider ?? 'gemini';
+  if (provider === 'codex') return {provider};
+  const key = settings[apiProviders[provider]?.keyField];
+  return key ? {provider, key, model: settings.sceneGeminiModel} : null;
+}
 
 function normalizeSettings(input) {
   const value = input && typeof input === 'object' ? input : {};
@@ -201,7 +212,7 @@ async function autoCreateDocForLanguage(detected, docs, configs, activeConfig, a
 }
 
 async function processQueue() {
-  const {sceneGeminiKey} = await local.get('sceneGeminiKey');
+  const selected = await translator();
   const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
   const verifiedByEndpoint = new Map();
   const now = Date.now();
@@ -209,10 +220,10 @@ async function processQueue() {
     if (job.state === 'failed' || job.state === 'needs_doc' || job.blocked || job.after > now) continue;
     let jobLanguages = normalizeLanguages(job.languages || activeConfig.languages);
     if (job.state === 'queued') {
-      if (!sceneGeminiKey) continue;
+      if (!selected) continue;
       active = key;
       try {
-        let row = await translate(sceneGeminiKey, job.input, jobLanguages);
+        let row = await translate(selected, job.input, jobLanguages);
         if (!row) {
           await finish(key, 'no_text');
           continue;
@@ -230,7 +241,7 @@ async function processQueue() {
               job.docId = match.docId;
               job.configId = match.id;
               job.assignedDocId = match.docId;
-              row = await translate(sceneGeminiKey, {text: row.expression}, matchedLanguages);
+              row = await translate(selected, job.input, matchedLanguages);
               if (!row) {
                 await finish(key, 'no_text');
                 continue;
@@ -257,7 +268,7 @@ async function processQueue() {
                 job.docId = autoCreated.doc.id;
                 job.configId = autoCreated.config.id;
                 job.assignedDocId = autoCreated.doc.id;
-                row = await translate(sceneGeminiKey, {text: row.expression}, matchedLanguages);
+                row = await translate(selected, job.input, matchedLanguages);
                 if (!row) {
                   await finish(key, 'no_text');
                   continue;
@@ -325,7 +336,7 @@ async function processQueue() {
   }
   const remaining = await jobs();
   if (!remaining.length) await local.remove('sceneUpload');
-  if (remaining.some(({job}) => !job.blocked && (job.state === 'queued' ? sceneGeminiKey :
+  if (remaining.some(({job}) => !job.blocked && (job.state === 'queued' ? selected :
     job.state === 'pending' && Boolean((job.docId && docs.find(item => item.id === job.docId)) || activeDoc)))) {
     // A one-shot alarm survives the worker going idle, and rechecks interrupted work.
     await chrome.alarms.create(alarm, {delayInMinutes: 1});
@@ -338,8 +349,8 @@ async function finish(key, outcome) {
 }
 
 export async function enqueueBrowser({input, source, trackLang = ''}) {
-  const {sceneGeminiKey} = await local.get('sceneGeminiKey');
-  if (!sceneGeminiKey) throw new Error('Connect Gemini in the extension options first.');
+  const selected = await translator();
+  if (!selected) throw new Error('Connect a translation provider in the extension options first.');
   const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
   const detectedHint = settings.autoDetectSource ? normalizeDetectedLanguage(trackLang) : '';
   let targetConfig = activeConfig;
@@ -414,8 +425,7 @@ async function activateDeployment(deployment, targetConfigId = '') {
 }
 
 async function command(request) {
-  const {sceneGeminiKey, sceneLatest, sceneUpload} =
-    await local.get(['sceneGeminiKey', 'sceneLatest', 'sceneUpload']);
+  const {sceneLatest, sceneUpload} = await local.get(['sceneLatest', 'sceneUpload']);
   const {docs, configs, activeConfig, activeDoc, settings} = await loadState();
   const languages = normalizeLanguages(activeConfig.languages);
   const spec = languageSpec(languages);
@@ -427,7 +437,10 @@ async function command(request) {
         const bucket = key === active ? 'processing' : job.state;
         if (bucket in queue) queue[bucket]++;
       }
-      return {...await googleSetupState(activeDoc), provider: 'gemini', geminiConnected: Boolean(sceneGeminiKey),
+      const saved = await local.get(providerFields);
+      const savedKeys = Object.fromEntries(Object.entries(apiProviders).map(([id, api]) => [id, Boolean(saved[api.keyField])]));
+      return {...await googleSetupState(activeDoc), provider: saved.sceneProvider ?? 'gemini', savedKeys,
+        geminiModel: saved.sceneGeminiModel || '',
         googleConnected: Boolean(activeDoc), docs: publicDocs(docs), activeDocId: activeDoc?.id || '',
         configs, activeConfigId: activeConfig.id, settings,
         languages, queue, waitingByLanguage: buildWaitingSummary(allJobs), latest: sceneLatest,
@@ -553,19 +566,29 @@ async function command(request) {
       return {activeDocId: chosen.id, activeConfigId: target.id, languages: target.languages};
     }
     case 'set_provider': {
-      if (connectingGemini) throw new Error('Gemini setup is already running.');
-      connectingGemini = true;
+      const {provider} = request;
+      if (provider !== 'codex' && !Object.hasOwn(apiProviders, provider)) throw new Error('Choose a supported translation provider.');
+      if (connectingProvider) throw new Error('Provider setup is already running.');
+      connectingProvider = true;
       try {
-        const key = request.key || sceneGeminiKey;
-        if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
-          throw new Error('Paste your Gemini API key from Google AI Studio.');
+        const updates = {sceneProvider: provider};
+        if (provider === 'codex') {
+          await codexRequest({operation: 'check_codex'});
+        } else {
+          const {keyField, name} = apiProviders[provider];
+          const key = request.key || (await local.get(keyField))[keyField];
+          if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
+            throw new Error(`Paste your ${name} API key as a single line without spaces.`);
+          }
+          if (provider === 'gemini_paid') updates.sceneGeminiModel = geminiModel(request.model);
+          await translate({provider, key, model: updates.sceneGeminiModel}, {text: spec.sampleText}, languages);
+          updates[keyField] = key;
         }
-        await translate(key, {text: spec.sampleText}, languages);
-        await local.set({sceneGeminiKey: key});
+        await local.set(updates);
         void runQueue();
         return {};
       } finally {
-        connectingGemini = false;
+        connectingProvider = false;
       }
     }
     case 'connect_google': {

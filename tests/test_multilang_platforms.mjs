@@ -232,7 +232,7 @@ try {
   await options.waitForFunction(() => document.getElementById('languages-result').textContent.includes('saved'));
 
   // Connect Gemini
-  await options.fill('#gemini-key', 'test-gemini-key');
+  await options.getByLabel('Gemini API key').fill('test-gemini-key');
   await options.click('#connect-provider');
   await options.waitForFunction(() => document.getElementById('provider-result').textContent.includes('connected'));
 

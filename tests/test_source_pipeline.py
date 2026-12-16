@@ -78,7 +78,7 @@ class Pipeline(unittest.TestCase):
             return Response(SAVED)
 
         with patch.object(c, 'capture_source', snapshot), \
-                patch.object(c, 'codex_program', return_value='codex'), \
+                patch.object(c, 'codex_subscription', return_value=('codex', {})), \
                 patch.object(c.subprocess, 'run', side_effect=execute), \
                 patch.object(c.urllib.request, 'urlopen', side_effect=upload):
             job_id = c.enqueue(SimpleNamespace(image=None, crop_top=0))

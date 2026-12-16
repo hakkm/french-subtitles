@@ -239,23 +239,47 @@
           <div class="section-head compact">
             <h2 id="provider-title" tabindex="-1">AI provider</h2>
           </div>
-          <p id="provider-intro" class="hint setup-only"></p>
+          <p class="hint setup-only">Your provider translates captions and reads video frames when local text recognition can’t.</p>
           <form id="provider-form">
             <div id="provider-choice" class="field">
               <label for="provider">Provider</label>
-              <select id="provider"><option value="codex">Codex CLI</option><option value="gemini">Gemini API</option></select>
+              <select id="provider">
+                <option value="gemini">Gemini · Free tier available</option>
+                <option value="gemini_paid">Gemini · Paid key &amp; custom model</option>
+                <option value="codex">OpenAI Codex · ChatGPT subscription</option>
+                <option value="openai">OpenAI · Paid API</option>
+                <option value="anthropic">Claude by Anthropic · Paid API</option>
+              </select>
             </div>
-            <p id="codex-help" class="hint">Sign in with <code>codex login</code> if you haven’t already.</p>
-            <div id="gemini-help" hidden>
-              <p id="gemini-state" class="hint" role="status"></p>
-              <div id="gemini-key-entry">
-                <div class="key-guide">
+            <div id="codex-help" class="hint" hidden>
+              <p>Uses your ChatGPT plan through the local <a href="https://developers.openai.com/codex/cli/" target="_blank" rel="noreferrer">Codex CLI</a>. No API key required. Plan limits apply.</p>
+              <ol>
+                <li>Run <code>codex login</code> and choose <strong>Sign in with ChatGPT</strong>.</li>
+                <li id="codex-register">Register the Scene Capture companion for this extension. From the companion folder, run:
+                  <code id="codex-command"></code>
+                  <span>On Linux or macOS, you can also run this from the source folder:</span>
+                  <code id="codex-source-command"></code>
+                </li>
+                <li>Click <strong>Connect Codex</strong> and allow desktop access if prompted.</li>
+              </ol>
+            </div>
+            <p id="provider-state" class="hint" role="status"></p>
+            <div id="gemini_paid-guide" hidden>
+              <p class="hint">Use a key from a billing-enabled project in <a href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer">Google AI Studio</a>. Google may charge for the test and captures. Your free key is stored separately.</p>
+              <div class="field">
+                <label for="gemini-model">Gemini model ID</label>
+                <input id="gemini-model" type="text" autocomplete="off" spellcheck="false" aria-describedby="model-help">
+                <small id="model-help">Choose a <a href="https://ai.google.dev/gemini-api/docs/models" target="_blank" rel="noreferrer">Gemini model</a> that supports images and structured output.</small>
+              </div>
+            </div>
+            <div id="key-entry" hidden>
+                <div class="key-guide" id="gemini-guide">
                   <a class="studio-guide" href="https://aistudio.google.com/api-keys" target="_blank" rel="noreferrer" aria-labelledby="studio-link">
                     <div class="guide-heading">
                       <span class="guide-number">1</span>
                       <span id="studio-link">Open Google AI Studio <svg aria-hidden="true" width="13" height="13" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4 12 13 3M5 3h8v8"/></svg></span>
                     </div>
-                    <p>Sign in. Use an existing key or choose <strong>Create API key</strong> and select a project.</p>
+                    <p>Choose <strong>Create API key</strong> or use an existing key. For free usage, choose a project on the Free Tier without billing.</p>
                     <div class="key-example" aria-hidden="true">
                       <span>API keys</span>
                       <span class="example-action">+ Create API key</span>
@@ -275,19 +299,28 @@
                     </div>
                   </div>
                 </div>
+                <p class="hint" id="openai-guide" hidden>
+                  <a href="https://platform.openai.com/api-keys" target="_blank" rel="noreferrer">Create an OpenAI API key</a>.
+                  API usage is billed separately from ChatGPT subscriptions.
+                </p>
+                <p class="hint" id="anthropic-guide" hidden>
+                  <a href="https://platform.claude.com/settings/keys" target="_blank" rel="noreferrer">Create a key in Claude Console</a>.
+                  API usage is billed separately from Claude subscriptions.
+                </p>
                 <div class="field">
-                  <label class="guide-heading" for="gemini-key"><span class="guide-number" aria-hidden="true">3</span>Paste your Gemini API key</label>
-                  <input id="gemini-key" type="password" autocomplete="off" spellcheck="false" placeholder="Paste key from Google AI Studio" aria-describedby="key-privacy">
-                  <small id="key-privacy">Your key is saved on this device and sent to Google for Gemini requests. <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a></small>
+                  <label class="guide-heading" for="api-key"><span id="key-step" class="guide-number" aria-hidden="true">3</span><span id="key-label"></span></label>
+                  <input id="api-key" type="password" autocomplete="off" spellcheck="false" aria-describedby="key-privacy">
+                  <small id="key-privacy">Your key stays on this device and is sent only to the selected provider for requests.
+                    <span id="gemini-terms">Free tier limits apply. Google may use free tier content to improve its products. <a href="https://ai.google.dev/gemini-api/docs/terms" target="_blank" rel="noreferrer">Gemini terms</a></span>
+                  </small>
                 </div>
-              </div>
             </div>
             <output id="provider-result" class="banner-output"></output>
             <div class="actions">
               <button id="provider-back" class="ghost setup-only" type="button">← Back to languages</button>
               <button id="connect-provider" type="submit">Connect provider</button>
-              <button id="replace-gemini-key" class="secondary" type="button" hidden>Replace Gemini key</button>
-              <button id="cancel-gemini-key" class="ghost" type="button" hidden>Cancel</button>
+              <button id="replace-key" class="secondary" type="button" hidden>Replace key</button>
+              <button id="cancel-key" class="ghost" type="button" hidden>Cancel</button>
               <button id="provider-next" class="setup-only" type="button">Continue to Google Docs</button>
             </div>
           </form>

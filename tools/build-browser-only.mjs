@@ -20,10 +20,11 @@ await mkdir(output, {recursive: true});
 await cp(source, output, {recursive: true, filter: entry => !entry.endsWith('manifest.json')});
 const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json'), 'utf8'));
 manifest.name = googleEnabled ? 'French Scene Capture · Google Sign-in' : 'French Scene Capture · Browser Edition';
-manifest.description = 'Capture video text, translate with Gemini, and save to Google Docs directly from the browser.';
+manifest.description = 'Capture video text, translate with Gemini, OpenAI, Claude or local Codex, and save to Google Docs.';
 delete manifest.key;
 manifest.permissions = manifest.permissions.filter(permission => permission !== 'nativeMessaging');
 manifest.permissions.push('alarms');
+manifest.optional_permissions = ['nativeMessaging'];
 const receiverPath = path.join(output, 'google-receiver.gs');
 if (googleEnabled) {
   manifest.key = (await readFile(path.join(root, 'tools/browser-oauth-public-key.txt'), 'utf8')).trim();

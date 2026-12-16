@@ -6,6 +6,8 @@ import secrets
 import struct
 import subprocess
 import sys
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 
 import capture
@@ -254,7 +256,9 @@ def status():
     except (RuntimeError, OSError) as exc:
         google_setup_available = False
         google_setup_error = str(exc) if isinstance(exc, RuntimeError) else 'The Google OAuth client file could not be read.'
-    return {'provider': config.get('provider', 'codex'), 'geminiConnected': bool(config.get('gemini_key')),
+    return {'provider': config.get('provider', 'codex'),
+            'savedKeys': {provider: bool(config.get(f'{provider}_key')) for provider in capture.API_PROVIDERS},
+            'geminiModel': config.get('gemini_model', ''),
             'googleConnected': bool(active_doc), 'googleSetupAvailable': google_setup_available,
             'googleSetupError': google_setup_error, 'googleSetupStarted': bool(setup),
             'docs': public_docs(docs), 'activeDocId': active_doc['id'] if active_doc else '',
@@ -393,6 +397,21 @@ def command(request):
             path.unlink(missing_ok=True)
             discarded += 1
         return {'discarded': discarded}
+    if operation == 'check_codex':
+        capture.codex_subscription()
+        return {}
+    if operation == 'translate_codex':
+        # Browser Edition owns the queue and Docs setup. Never use or change native provider settings here.
+        browser_input = request.get('input')
+        if not isinstance(browser_input, dict):
+            raise ValueError('Capture is missing its subtitle or frame.')
+        tspec = languages.build_translation_spec(request.get('languages'))
+        with TemporaryDirectory(prefix='scene-codex-') as directory:
+            job = Path(directory)
+            text = capture.stage_browser_input(job, browser_input)
+            image = None if text else capture.prepare_image(job, {'crop_top': 0})
+            prompt = tspec['text_prompt'](text) if text else tspec['image_prompt']
+            return {'row': capture.codex_translate(job, prompt, image, tspec['schema'])}
     if operation == 'capture':
         browser_input = request.get('input')
         if not isinstance(browser_input, dict):
@@ -404,25 +423,28 @@ def command(request):
     if operation == 'set_provider':
         provider = request.get('provider')
         if provider == 'codex':
-            check = subprocess.run([capture.codex_program(), 'login', 'status'],
-                capture_output=True, timeout=10)
-            if check.returncode:
-                raise RuntimeError('Run codex login on this computer first.')
+            capture.codex_subscription()
             save_settings({'provider': 'codex'})
             return {}
-        if provider == 'gemini':
-            saved = capture.saved_settings()
-            key = request.get('key') or saved.get('gemini_key')
-            if not isinstance(key, str) or not re.fullmatch(r'[!-~]+', key):
-                raise ValueError('Paste the Gemini API key from Google AI Studio as a single line without spaces.')
-            # Test the key without sending a user capture.
-            tspec = languages.build_translation_spec(saved.get('languages'))
-            row = capture.gemini_translate({'gemini_key': key}, tspec['text_prompt'](tspec['spec']['sample_text']), None, schema=tspec['schema'])
-            if row.get('found') is not True or any(not row.get(field) for field in tspec['fields']):
-                raise RuntimeError('Gemini did not return the expected translation fields.')
-            save_settings({'provider': 'gemini', 'gemini_key': key})
-            return {}
-        raise ValueError('Choose Codex or Gemini.')
+        if provider not in capture.API_PROVIDERS:
+            raise ValueError('Choose a supported translation provider.')
+        name = capture.API_PROVIDERS[provider]
+        saved = capture.saved_settings()
+        field = f'{provider}_key'
+        key = request.get('key') or saved.get(field)
+        if not isinstance(key, str) or not re.fullmatch(r'[!-~]+', key):
+            raise ValueError(f'Paste your {name} API key as a single line without spaces.')
+        # Test the key without sending a user capture or replacing a working credential.
+        settings = {'provider': provider, field: key}
+        if provider == 'gemini_paid':
+            settings['gemini_model'] = capture.gemini_model(request.get('model', saved.get('gemini_model')))
+        tspec = languages.build_translation_spec(saved.get('languages'))
+        row = capture.api_translate(settings, tspec['text_prompt'](tspec['spec']['sample_text']), None, tspec['schema'])
+        if row.get('found') is not True or any(not isinstance(row.get(k), str) or not row[k].strip()
+                                               or len(row[k]) > 6000 for k in tspec['fields']):
+            raise RuntimeError(f'{name} did not return the expected translation fields.')
+        save_settings(settings)
+        return {}
     if operation == 'provision_google':
         doc = google_setup.provision(request.get('name', ''), request.get('languages'))
         saved = capture.saved_settings()

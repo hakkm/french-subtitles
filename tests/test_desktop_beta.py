@@ -1,4 +1,7 @@
+import base64
+from io import BytesIO
 import json
+import os
 from pathlib import Path
 import struct
 from tempfile import TemporaryDirectory
@@ -32,7 +35,7 @@ class DesktopBeta(unittest.TestCase):
         response = {'found': True, 'expression': 'an inaccurate transcription', 'arabic': 'مثال',
                     'english': 'Example', 'explanation': 'Déjà vu.'}
         with patch.object(capture, 'saved_settings', return_value={'provider': 'gemini'}), \
-                patch.object(capture, 'gemini_translate', return_value=response) as model:
+                patch.object(capture, 'api_translate', return_value=response) as model:
             capture.process_one(job, metadata)
         self.assertIsNone(model.call_args.args[2])
         saved = json.loads((self.root / 'pending' / (reply['id'] + '.json')).read_text(encoding='utf-8'))
@@ -42,7 +45,7 @@ class DesktopBeta(unittest.TestCase):
     def test_gemini_checks_dotted_keys_with_google_before_saving(self):
         key = 'test.gemini-api.key'
         request = {'operation': 'set_provider', 'provider': 'gemini', 'key': key}
-        with patch.object(capture, 'gemini_translate') as translate:
+        with patch.object(capture, 'api_translate') as translate:
             with self.assertRaisesRegex(ValueError, 'single line'):
                 desktop.command({**request, 'key': key + '\nheader'})
             translate.assert_not_called()
@@ -55,6 +58,124 @@ class DesktopBeta(unittest.TestCase):
             desktop.command(request)
             self.assertEqual(translate.call_args.args[0]['gemini_key'], key)
             self.assertEqual(capture.saved_settings()['provider'], 'gemini')
+
+    def test_api_provider_switch_keeps_separate_keys_and_handles_vision(self):
+        desktop.save_settings({'provider': 'gemini', 'gemini_key': 'existing'})
+        row = {'found': True, 'detected_language': 'fr', **dict.fromkeys(capture.FIELDS, 'Bonjour.')}
+        text = json.dumps(row)
+        image = self.root / 'frame.png'
+        image.write_bytes(b'example')
+        for provider in ('openai', 'anthropic'):
+            openai = provider == 'openai'
+            request = {'operation': 'set_provider', 'provider': provider}
+            response = {'choices': [{'message': {'content': text}}]} if openai else {
+                'content': [{'type': 'text', 'text': text}]}
+            with patch.object(capture.urllib.request, 'urlopen', side_effect=lambda *a, **kw:
+                              BytesIO(json.dumps(response).encode())) as send:
+                desktop.command({**request, 'key': f'test.{provider}'})
+                body = json.loads(send.call_args.args[0].data)
+                self.assertEqual([p['type'] for p in body['messages'][0]['content']], ['text'])
+                with patch.object(capture, 'prepare_image', return_value=image):
+                    self.assertEqual(capture.translate(self.root, {'id': 'sample'}), row)
+                sent = send.call_args.args[0]
+                self.assertEqual(sent.host, f'api.{provider}.com')
+                self.assertIsNone(sent.get_header('X-goog-api-key'))
+                body = json.loads(sent.data)
+                part = body['messages'][0]['content'][1]
+                if openai:
+                    self.assertEqual(sent.get_header('Authorization'), 'Bearer test.openai')
+                    self.assertEqual(part['image_url']['url'], 'data:image/png;base64,ZXhhbXBsZQ==')
+                    schema = body['response_format']['json_schema']['schema']
+                else:
+                    self.assertEqual(sent.get_header('X-api-key'), 'test.anthropic')
+                    self.assertEqual(part['source']['data'], 'ZXhhbXBsZQ==')
+                    schema = body['output_config']['format']['schema']
+                self.assertIn('detected_language', schema['required'])
+            with patch.object(capture.urllib.request, 'urlopen', return_value=BytesIO(b'{}')):
+                with self.assertRaisesRegex(RuntimeError, 'no usable translation'):
+                    desktop.command({**request, 'key': 'bad'})
+            self.assertEqual(capture.saved_settings()[f'{provider}_key'], f'test.{provider}')
+        with patch.object(capture, 'codex_program', return_value='codex'), \
+                patch.object(desktop.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=0, stdout=b'', stderr=b'Logged in using ChatGPT\n')):
+            desktop.command({'operation': 'set_provider', 'provider': 'codex'})
+        self.assertEqual(desktop.status()['provider'], 'codex')
+        self.assertEqual(desktop.status()['savedKeys'], {'gemini': True, 'gemini_paid': False, 'openai': True, 'anthropic': True})
+        with patch.object(capture, 'api_translate', return_value=row) as send:
+            desktop.command({'operation': 'set_provider', 'provider': 'gemini'})
+            self.assertEqual(send.call_args.args[0], {'provider': 'gemini', 'gemini_key': 'existing'})
+
+    def test_codex_bridge_uses_chatgpt_and_does_not_change_desktop_provider(self):
+        from PIL import Image
+
+        desktop.save_settings({'provider': 'openai', 'openai_key': 'test-only'})
+        reply = {'found': True, 'detected_language': 'es', 'expression': 'Hola', 'target1': 'Hello'}
+        paths = []
+        def execute(argv, **kwargs):
+            self.assertFalse({'OPENAI_API_KEY', 'CODEX_API_KEY'} & kwargs['env'].keys())
+            if argv[1:] == ['login', 'status']:
+                return SimpleNamespace(returncode=0, stdout=b'', stderr=b'Logged in using ChatGPT')
+            self.assertIn('--ephemeral', argv)
+            self.assertEqual(argv[argv.index('--sandbox') + 1], 'read-only')
+            job = Path(argv[argv.index('--cd') + 1])
+            paths.append(job)
+            self.assertIn('target1', json.loads((job / 'schema.json').read_text())['required'])
+            if '--image' in argv:
+                self.assertTrue(Path(argv[argv.index('--image') + 1]).is_file())
+            else:
+                self.assertIn(b'Hola', kwargs['input'])
+            (job / 'result.json').write_text(json.dumps(reply))
+            return SimpleNamespace(returncode=0)
+
+        frame = BytesIO()
+        Image.new('RGB', (12, 12)).save(frame, format='JPEG')
+        image = 'data:image/jpeg;base64,' + base64.b64encode(frame.getvalue()).decode()
+        with patch.dict(os.environ, {'OPENAI_API_KEY': 'example', 'CODEX_API_KEY': 'example'}), \
+                patch.object(capture, 'codex_program', return_value='codex'), \
+                patch.object(capture.subprocess, 'run', side_effect=execute):
+            desktop.command({'operation': 'check_codex'})
+            for data in ({'text': 'Hola'}, {'image': image}):
+                result = desktop.command({'operation': 'translate_codex', 'input': data,
+                    'languages': {'source': 'es', 'target1': 'en', 'target2': '', 'explanation': ''}})
+                self.assertEqual(result['row'], reply)
+                self.assertFalse(paths[-1].exists())
+        self.assertEqual(capture.saved_settings()['provider'], 'openai')
+        self.assertFalse((self.root / 'jobs').exists())
+
+    def test_codex_api_login_is_not_a_subscription(self):
+        with patch.object(capture, 'codex_program', return_value='codex'), \
+                patch.object(capture.subprocess, 'run', return_value=SimpleNamespace(
+                    returncode=0, stdout=b'', stderr=b'Logged in using an API key')) as execute:
+            for request in ({'operation': 'set_provider', 'provider': 'codex'},
+                            {'operation': 'translate_codex', 'input': {'text': 'Hello'}}):
+                with self.assertRaisesRegex(RuntimeError, 'Sign in with ChatGPT'):
+                    desktop.command(request)
+            self.assertTrue(all(call.args[0][1:] == ['login', 'status'] for call in execute.call_args_list))
+
+    def test_paid_gemini_model_and_key_are_isolated_from_free_gemini(self):
+        desktop.save_settings({'provider': 'gemini', 'gemini_key': 'free.test'})
+        request = {'operation': 'set_provider', 'provider': 'gemini_paid', 'key': 'paid.test'}
+        row = {'found': True, **dict.fromkeys(capture.FIELDS, 'text')}
+        reply = {'candidates': [{'content': {'parts': [{'text': json.dumps(row)}]}}]}
+        with patch.object(capture.urllib.request, 'urlopen', side_effect=lambda *a, **kw:
+                          BytesIO(json.dumps(reply).encode())) as send:
+            for invalid in ('https://example.org', 'gemini-test:generateContent', 'models/../gemini-test', ''):
+                with self.assertRaisesRegex(ValueError, 'model ID'):
+                    desktop.command({**request, 'model': invalid})
+            send.assert_not_called()
+            desktop.command({**request, 'model': 'models/gemini-test-pro'})
+            self.assertEqual(desktop.status()['geminiModel'], 'gemini-test-pro')
+            self.assertTrue(send.call_args.args[0].full_url.endswith('/models/gemini-test-pro:generateContent'))
+            self.assertEqual(send.call_args.args[0].get_header('X-goog-api-key'), 'paid.test')
+            with patch.object(capture.urllib.request, 'urlopen', return_value=BytesIO(b'{}')):
+                with self.assertRaisesRegex(RuntimeError, 'no usable translation'):
+                    desktop.command({**request, 'key': 'wrong', 'model': 'gemini-test-flash'})
+            self.assertEqual(desktop.status()['geminiModel'], 'gemini-test-pro')
+            desktop.command({'operation': 'set_provider', 'provider': 'gemini', 'model': 'gemini-test-pro'})
+            self.assertTrue(send.call_args.args[0].full_url.endswith('/models/gemini-3.5-flash-lite:generateContent'))
+            self.assertEqual(send.call_args.args[0].get_header('X-goog-api-key'), 'free.test')
+            desktop.command({'operation': 'set_provider', 'provider': 'gemini_paid'})
+            self.assertEqual(send.call_args.args[0].get_header('X-goog-api-key'), 'paid.test')
 
     def test_installed_companion_detects_oauth_client_added_after_install(self):
         client_path = self.root / 'google-oauth.json'
@@ -163,8 +284,6 @@ class DesktopBeta(unittest.TestCase):
         self.assertFalse((self.root / 'upload-status.json').exists())
 
     def test_native_message_frame_limits(self):
-        from io import BytesIO
-
         with self.assertRaisesRegex(ValueError, 'Invalid message size'):
             desktop.read_message(BytesIO(struct.pack('=I', 7_000_000)))
         stream = BytesIO()

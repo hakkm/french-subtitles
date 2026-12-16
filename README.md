@@ -4,11 +4,11 @@ Capture subtitles or readable scene text in any language from Chrome, Edge, or B
 
 See [project status](PROJECT_STATUS.md) for release scope and verified platforms.
 
-## Browser-only setup with Gemini
+## Browser-only setup
 
 1. Extract the Browser Edition ZIP to a folder. On Windows, use **Extract All**. On the browser's extensions page, enable **Developer mode** and use **Load unpacked** to select the folder that directly contains `manifest.json`.
 2. Open options and choose your **Languages**. The presets include up to two suggested translation languages based on your browser preferences. Review the sample entry and continue.
-3. In **Translation**, open [Google AI Studio](https://aistudio.google.com/api-keys), copy an existing key or create one, then paste it into the extension and click **Connect Gemini**. Select **1 Languages** to revise your choices without losing the key you typed.
+3. In **Translation**, keep **Gemini · Free tier available** for the free option. In [Google AI Studio](https://aistudio.google.com/api-keys), choose a Free Tier project without billing, copy or create a key, paste it and click **Connect Gemini**. [Google’s free limits](https://ai.google.dev/gemini-api/docs/pricing) apply. You can also [use your ChatGPT plan through Codex](extension/README.md#use-your-chatgpt-plan-with-codex), choose a [paid Gemini key and model](extension/README.md#use-a-paid-gemini-project), or connect a paid OpenAI or Claude API key.
 4. Use **Sign in with Google** for Google Docs in a Google-enabled build, or connect a deployment with its `/exec` URL and write token. See the [browser setup guide](extension/README.md#capture-setup).
 5. On a video tab, click the Browser Edition toolbar button. The options page shows queued work and provides a retry button. Settings and queued captures are stored in the browser profile. Leave the extension installed until queued entries are saved.
 
