@@ -1,4 +1,4 @@
-import {browserOnly, codexRequest} from './capture-client.js';
+import {browserOnly} from './capture-client.js';
 import {apiProviders, geminiModel, translate} from './browser-translation.js';
 import {docUrl, googleSetupState, provisionGoogle} from './browser-google-setup.js';
 import {captureSource, receiverPost, receiverStatus, validateDeployment} from './browser-receiver.js';
@@ -17,8 +17,7 @@ const providerFields = ['sceneProvider', 'sceneGeminiModel', ...Object.values(ap
 async function translator() {
   // Profiles created before provider selection stored only sceneGeminiKey.
   const settings = await local.get(providerFields);
-  const provider = settings.sceneProvider ?? 'gemini';
-  if (provider === 'codex') return {provider};
+  const provider = Object.hasOwn(apiProviders, settings.sceneProvider) ? settings.sceneProvider : 'gemini';
   const key = settings[apiProviders[provider]?.keyField];
   return key ? {provider, key, model: settings.sceneGeminiModel} : null;
 }
@@ -439,7 +438,8 @@ async function command(request) {
       }
       const saved = await local.get(providerFields);
       const savedKeys = Object.fromEntries(Object.entries(apiProviders).map(([id, api]) => [id, Boolean(saved[api.keyField])]));
-      return {...await googleSetupState(activeDoc), provider: saved.sceneProvider ?? 'gemini', savedKeys,
+      return {...await googleSetupState(activeDoc),
+        provider: Object.hasOwn(apiProviders, saved.sceneProvider) ? saved.sceneProvider : 'gemini', savedKeys,
         geminiModel: saved.sceneGeminiModel || '',
         googleConnected: Boolean(activeDoc), docs: publicDocs(docs), activeDocId: activeDoc?.id || '',
         configs, activeConfigId: activeConfig.id, settings,
@@ -567,23 +567,19 @@ async function command(request) {
     }
     case 'set_provider': {
       const {provider} = request;
-      if (provider !== 'codex' && !Object.hasOwn(apiProviders, provider)) throw new Error('Choose a supported translation provider.');
+      if (!Object.hasOwn(apiProviders, provider)) throw new Error('Choose a supported translation provider.');
       if (connectingProvider) throw new Error('Provider setup is already running.');
       connectingProvider = true;
       try {
         const updates = {sceneProvider: provider};
-        if (provider === 'codex') {
-          await codexRequest({operation: 'check_codex'});
-        } else {
-          const {keyField, name} = apiProviders[provider];
-          const key = request.key || (await local.get(keyField))[keyField];
-          if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
-            throw new Error(`Paste your ${name} API key as a single line without spaces.`);
-          }
-          if (provider === 'gemini_paid') updates.sceneGeminiModel = geminiModel(request.model);
-          await translate({provider, key, model: updates.sceneGeminiModel}, {text: spec.sampleText}, languages);
-          updates[keyField] = key;
+        const {keyField, name} = apiProviders[provider];
+        const key = request.key || (await local.get(keyField))[keyField];
+        if (typeof key !== 'string' || !/^[!-~]+$/.test(key)) {
+          throw new Error(`Paste your ${name} API key as a single line without spaces.`);
         }
+        if (provider === 'gemini_paid') updates.sceneGeminiModel = geminiModel(request.model);
+        await translate({provider, key, model: updates.sceneGeminiModel}, {text: spec.sampleText}, languages);
+        updates[keyField] = key;
         await local.set(updates);
         void runQueue();
         return {};

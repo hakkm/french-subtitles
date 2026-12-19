@@ -36,7 +36,6 @@ Scene Capture sends data **only** to services you explicitly configure in Option
   - **Google Gemini API** (`https://generativelanguage.googleapis.com`)
   - **OpenAI API** (`https://api.openai.com`)
   - **Anthropic Claude API** (`https://api.anthropic.com`)
-  - **Optional local Codex desktop companion** via Chrome Native Messaging (`nativeMessaging`, an optional permission requested only if you choose Codex).
   - Only the captured subtitle text (or cropped video frame when text is unavailable) and your selected language settings are sent to the active provider to generate translations and explanations.
 - **Your own Google Docs & Google Apps Script**:
   - If you use **Sign in with Google**, Scene Capture requests the Google OAuth scopes `drive.file`, `script.projects`, and `script.deployments` to create a Google Doc and bound Apps Script Web App in your own Google account (`https://docs.googleapis.com` and `https://script.googleapis.com`).

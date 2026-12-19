@@ -1,5 +1,4 @@
 import {jsonRequest, RequestError} from './browser-receiver.js';
-import {codexRequest} from './capture-client.js';
 import {buildPrompts, normalizeDetectedLanguage} from './languages.js';
 
 export const freeGeminiModel = 'gemini-3.5-flash-lite';
@@ -86,11 +85,8 @@ export async function translate(selected, input, languages) {
   const prompts = buildPrompts(languages);
   const {spec, fields} = prompts;
   const {text} = input;
-  const codex = selected.provider === 'codex';
-  const name = codex ? 'Codex' : apiProviders[selected.provider].name;
-  let row = codex
-    ? (await codexRequest({operation: 'translate_codex', input, languages})).row
-    : await apiTranslation(selected, input, prompts);
+  const name = apiProviders[selected.provider].name;
+  let row = await apiTranslation(selected, input, prompts);
   // Accept legacy French response keys (arabic, english, explanation) as well as target1/target2.
   if (spec.isLegacyFrench && typeof row?.target1 !== 'string' && typeof row?.arabic === 'string') {
     row = {...row, target1: row.arabic, target2: row.english};

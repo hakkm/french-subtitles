@@ -16,15 +16,24 @@ for (const id of [clientId, webClientId]) {
 const googleEnabled = Boolean(clientId || webClientId);
 const packageName = googleEnabled ? 'french-scene-capture-browser-google' : 'french-scene-capture-browser';
 const output = path.join(root, 'dist', packageName);
+const EXCLUDED_TOP_LEVEL = new Set(['manifest.json', 'codex.html', 'codex.js']);
+await rm(output, {recursive: true, force: true});
 await mkdir(output, {recursive: true});
-await cp(source, output, {recursive: true, filter: entry => !entry.endsWith('manifest.json')});
+await cp(source, output, {
+  recursive: true,
+  filter: entry => {
+    const rel = path.relative(source, entry);
+    if (!rel) return true;
+    return !EXCLUDED_TOP_LEVEL.has(rel.split(path.sep)[0]);
+  }
+});
 const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json'), 'utf8'));
 manifest.name = googleEnabled ? 'French Scene Capture · Google Sign-in' : 'French Scene Capture · Browser Edition';
-manifest.description = 'Capture video text, translate with Gemini, OpenAI, Claude or local Codex, and save to Google Docs.';
+manifest.description = 'Capture video text, translate with Gemini, OpenAI, or Claude API keys, and save to Google Docs.';
 delete manifest.key;
 manifest.permissions = manifest.permissions.filter(permission => permission !== 'nativeMessaging');
 manifest.permissions.push('alarms');
-manifest.optional_permissions = ['nativeMessaging'];
+delete manifest.optional_permissions;
 const receiverPath = path.join(output, 'google-receiver.gs');
 if (googleEnabled) {
   manifest.key = (await readFile(path.join(root, 'tools/browser-oauth-public-key.txt'), 'utf8')).trim();

@@ -1,4 +1,4 @@
-import {browserOnly, captureRequest} from './capture-client.js';
+import {browserOnly, captureRequest, codexSupported} from './capture-client.js';
 import {apiProviders, freeGeminiModel} from './browser-translation.js';
 import {authorizeBrowserGoogle} from './browser-google-auth.js';
 import {LANGUAGE_CATALOG, languageInfo, languageSpec, normalizeLanguages} from './languages.js';
@@ -584,7 +584,8 @@ function providerFields() {
   model.required = paidGemini;
   const modelChanged = paidGemini && saved && model.value.trim() !== savedGeminiModel;
   const key = get('api-key');
-  get('codex-help').hidden = Boolean(api);
+  const codexHelp = get('codex-help');
+  if (codexHelp) codexHelp.hidden = Boolean(api);
   get('key-entry').hidden = !enterKey;
   for (const id of Object.keys(apiProviders)) get(`${id}-guide`).hidden = selected !== id;
   get('key-step').hidden = get('gemini-terms').hidden = selected !== 'gemini';
@@ -882,10 +883,10 @@ get('active-doc').addEventListener('change', event => {
   });
 });
 
-get('codex-register').hidden = !browserOnly;
-const windows = navigator.platform.startsWith('Win');
-get('codex-command').textContent = `${windows ? '.\\desktop.exe' : './desktop'} --install --codex-extension-id ${chrome.runtime.id}`;
-get('codex-source-command').textContent = `python3 tools/install-companion.py --codex-extension-id ${chrome.runtime.id}`;
+if (!codexSupported) {
+  provider.querySelector('option[value="codex"]')?.remove();
+  get('codex-help')?.remove();
+}
 model.addEventListener('input', () => {
   feedback('provider-result', '');
   providerFields();
@@ -905,10 +906,6 @@ get('provider-form').addEventListener('submit', async event => {
   provider.disabled = model.readOnly = key.readOnly = get('cancel-key').disabled = true;
   try {
     await submit(event.submitter, 'provider-result', async () => {
-      if (browserOnly && selected === 'codex' &&
-          !await chrome.permissions.request({permissions: ['nativeMessaging']})) {
-        throw new Error('Codex needs permission to talk to the local companion. Your provider has not changed.');
-      }
       const settings = {provider: selected};
       if (!key.disabled) settings.key = key.value.trim();
       if (selected === 'gemini_paid') settings.model = model.value.trim();

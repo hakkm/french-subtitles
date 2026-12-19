@@ -1,4 +1,4 @@
-import {cp, mkdir, readFile, rm, writeFile} from 'node:fs/promises';
+import {cp, mkdir, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {execFileSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 import path from 'node:path';
@@ -38,7 +38,7 @@ if (!noGoogle) {
   }
 }
 
-const EXCLUDED_TOP_LEVEL = new Set(['manifest.json', 'README.md', 'package.json']);
+const EXCLUDED_TOP_LEVEL = new Set(['manifest.json', 'README.md', 'package.json', 'codex.html', 'codex.js']);
 
 await rm(output, {recursive: true, force: true});
 await rm(zipPath, {force: true});
@@ -57,7 +57,7 @@ await cp(source, output, {
 const manifest = JSON.parse(await readFile(path.join(source, 'manifest.json'), 'utf8'));
 manifest.name = 'Scene Capture – Video Subtitle Notes';
 manifest.short_name = 'Scene Capture';
-manifest.version = '1.2.0';
+manifest.version = '1.2.1';
 manifest.description =
   'Capture video subtitles or scene text, translate with AI, and save timestamped notes to your own Google Docs.';
 delete manifest.key;
@@ -65,7 +65,7 @@ delete manifest.oauth2;
 
 manifest.permissions = manifest.permissions.filter(p => p !== 'nativeMessaging');
 if (!manifest.permissions.includes('alarms')) manifest.permissions.push('alarms');
-manifest.optional_permissions = ['nativeMessaging'];
+delete manifest.optional_permissions;
 
 const receiverPath = path.join(output, 'google-receiver.gs');
 if (webClientId) {
@@ -81,5 +81,58 @@ if (webClientId) {
 
 await writeFile(path.join(output, 'manifest.json'), JSON.stringify(manifest, null, 2) + '\n');
 
+async function walk(dir) {
+  const entries = await readdir(dir, {withFileTypes: true});
+  const files = [];
+  for (const entry of entries) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) files.push(...await walk(full));
+    else files.push(full);
+  }
+  return files;
+}
+
+const ALLOWED_IMPORT_SCRIPTS = new Set([
+  '"./core/tesseract-core-simd-lstm.wasm.js"',
+  '"./core/tesseract-core-simd.wasm.js"',
+  '"./core/tesseract-core-lstm.wasm.js"',
+  '"./core/tesseract-core.wasm.js"'
+]);
+
+const FORBIDDEN_PATTERNS = [
+  {name: 'remote CDN/script host', regex: /(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|raw\.githubusercontent\.com|tessdata\.projectnaptha\.com)/i},
+  {name: 'eval() call', regex: /\beval\s*\(/},
+  {name: 'new Function()', regex: /\bnew\s+Function\b/},
+  {name: 'Function() constructor', regex: /(?<![\w.$])Function\s*\(/},
+  {name: 'Blob importScripts worker', regex: /new\s+Blob\s*\([^)]*importScripts/},
+  {name: 'dynamic import()', regex: /\bimport\s*\(/},
+  {name: 'remote script tag', regex: /<script[^>]+src\s*=\s*["']https?:/i}
+];
+
+const violations = [];
+if (manifest.permissions?.includes('nativeMessaging') || manifest.optional_permissions?.includes('nativeMessaging')) {
+  violations.push('manifest.json: nativeMessaging must not be declared in CWS build');
+}
+for (const file of await walk(output)) {
+  if (!/\.(?:js|mjs|html|json)$/i.test(file)) continue;
+  const rel = path.relative(output, file);
+  const content = await readFile(file, 'utf8');
+  for (const rule of FORBIDDEN_PATTERNS) {
+    const match = rule.regex.exec(content);
+    if (match) {
+      violations.push(`${rel}: forbidden ${rule.name} (${match[0].slice(0, 80)})`);
+    }
+  }
+  for (const match of content.matchAll(/\bimportScripts\s*\(([^)]*)\)/g)) {
+    const arg = match[1].trim();
+    if (!ALLOWED_IMPORT_SCRIPTS.has(arg)) {
+      violations.push(`${rel}: non-allowlisted importScripts(${arg})`);
+    }
+  }
+}
+if (violations.length) {
+  throw new Error(`MV3 compliance audit failed:\n- ${violations.join('\n- ')}`);
+}
+
 execFileSync('zip', ['-qr', zipPath, '.'], {cwd: output, stdio: 'inherit'});
-console.log(`Built Chrome Web Store package: ${zipPath} (googleSignIn=${Boolean(webClientId)})`);
+console.log(`Built Chrome Web Store package: ${zipPath} (version=${manifest.version}, googleSignIn=${Boolean(webClientId)}, mv3Audit=PASS)`);

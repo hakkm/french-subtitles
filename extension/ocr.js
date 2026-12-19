@@ -5,7 +5,6 @@ async function recognize(canvas, lang) {
   if (!bundledLanguages.has(lang)) return null;
   if (!workers.has(lang)) {
     const promise = (async () => {
-      await import('./vendor/tesseract.min.js');
       return globalThis.Tesseract.createWorker(lang, 1, {
         workerPath: chrome.runtime.getURL('vendor/worker.min.js'),
         corePath: chrome.runtime.getURL('vendor/core'),

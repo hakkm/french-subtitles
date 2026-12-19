@@ -100,25 +100,18 @@ try {
   const provider = options.getByLabel('Provider', {exact: true});
   assert.equal(await provider.inputValue(), 'gemini');
   assert.match(await provider.locator('option:checked').innerText(), /free tier/i);
-  await provider.selectOption('codex');
-  assert.equal(await options.locator('#api-key').isVisible(), false);
-  assert.ok((await options.innerText('#codex-command')).endsWith(new URL(worker.url()).hostname));
-  await options.evaluate(() => {
-    chrome.permissions.request = async ({permissions}) => {
-      if (permissions.join() !== 'nativeMessaging') throw new Error('Unexpected permission');
-      return false;
-    };
-  });
-  await options.click('#connect-provider');
-  await options.getByText(/Codex needs permission/).waitFor();
-  await provider.selectOption('gemini');
+  assert.equal(await provider.locator('option[value="codex"]').count(), 0);
   await options.getByLabel('Gemini API key').fill('unsubmitted');
   await provider.selectOption('openai');
   assert.equal(await options.getByLabel('OpenAI API key').inputValue(), '');
   assert.equal(await options.locator('#gemini-guide').isVisible(), false);
   await provider.selectOption('gemini');
   await options.getByText(/For free usage/).waitFor();
-  assert.ok(await worker.evaluate(() => !chrome.runtime.getManifest().permissions.includes('nativeMessaging')));
+  assert.ok(await worker.evaluate(() => {
+    const manifest = chrome.runtime.getManifest();
+    return !manifest.permissions.includes('nativeMessaging') &&
+      !(manifest.optional_permissions || []).includes('nativeMessaging');
+  }));
   await worker.evaluate(() => {
     globalThis.fixture = {layout: 6, fail: false, calls: []};
     globalThis.fetch = async (url, options) => {
@@ -305,39 +298,11 @@ try {
   };
   assert.deepEqual(await captureWith({image}), ['Paid Gemini', 'GET', 'POST']);
   assert.equal(await worker.evaluate(() => fixture.calls[0].path), '/v1beta/models/gemini-test-flash:generateContent');
-  await provider.selectOption('codex');
-  await options.evaluate(() => { chrome.permissions.request = async () => true; });
-  await worker.evaluate(() => {
-    chrome.permissions.contains = async () => true;
-    chrome.runtime.connectNative = () => {
-      let reply;
-      return {
-        onDisconnect: {addListener() {}}, disconnect() {},
-        onMessage: {addListener(listener) { reply = listener; }},
-        postMessage(request) {
-          if (request.operation === 'check_codex') return reply({ok: true});
-          if (request.operation !== 'translate_codex' || Object.keys(request).sort().join() !== 'input,languages,operation') {
-            throw new Error('Unexpected data sent to the companion');
-          }
-          fixture.calls.push({kind: request.input.image ? 'Codex image' : 'Codex text'});
-          reply({ok: true, row: {found: true, expression: 'Salut.', arabic: 'مرحبا',
-            english: 'Hi!', explanation: 'Salutation.', detected_language: 'fr'}});
-        }
-      };
-    };
-  });
-  await options.click('#connect-provider');
-  await options.getByText('Codex connected.', {exact: true}).waitFor();
-  await options.reload();
-  await options.click('#tab-advanced');
-  assert.equal(await provider.inputValue(), 'codex');
-  assert.deepEqual(await captureWith({text: 'Salut.'}), ['Codex text', 'GET', 'POST']);
-  assert.deepEqual(await captureWith({image}), ['Codex image', 'GET', 'POST']);
   await provider.selectOption('gemini');
   await options.getByRole('button', {name: 'Use saved Gemini key'}).click();
   await options.getByText('Gemini connected.', {exact: true}).waitFor();
   assert.deepEqual(await captureWith({text: 'Bonjour.'}), ['Gemini', 'GET', 'POST']);
-  console.log('Browser edition: free and custom Gemini, Codex, OpenAI, Claude, vision, key isolation, retries and timestamped saves passed.');
+  console.log('Browser edition: free and custom Gemini, OpenAI, Claude, vision, key isolation, retries and timestamped saves passed.');
 } finally {
   await context?.close();
   server.close();

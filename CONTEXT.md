@@ -212,6 +212,29 @@ Prepared the extension for Chrome Web Store (Unlisted launch first) with Google 
 - `npm run build:browser`, all 45 Python unit tests (`python3 -m unittest discover -s tests`), and the Node Apps Script receiver suite (`node tests/test_receiver_upgrade.js`) passed. Playwright JS suites were not rerun here because the active shell has Node 18 (Playwright requires Node 20+).
 
 **Pending user actions**:
-- Commit and push `PRIVACY.md` (and updated source files) to GitHub so `https://github.com/hakkm/scene-capture/blob/main/PRIVACY.md` is live before submitting to Chrome Web Store.
-- Upload `dist/scene-capture-cws.zip` in the Chrome Web Store Developer Dashboard (Unlisted), copy the newly assigned CWS Item ID, and add `https://<CWS-ITEM-ID>.chromiumapp.org/` to the Google Cloud Web OAuth client's Authorized redirect URIs.
-- Live install + Sign in with Google test from the approved Unlisted Chrome Web Store link; Google OAuth consent screen production verification before switching to Public.
+- Wait for Chrome Web Store review approval on Unlisted item `beioiolnbiicmnlkacebkihllelnmdfm` (submitted 2026-12-16, currently `Pending review`; broad host permissions `*://*/*` triggered the standard in-depth review notice).
+- Once approved, install from the Unlisted Chrome Web Store link (`https://chromewebstore.google.com/detail/beioiolnbiicmnlkacebkihllelnmdfm`) and verify live **Sign in with Google** works with the newly registered redirect URI (`https://beioiolnbiicmnlkacebkihllelnmdfm.chromiumapp.org/`, already added and saved on the `Extension` Web OAuth client in Google Cloud project `scene-capture`).
+- Before switching from **Unlisted** to **Public** for general users, move the Google Cloud OAuth consent screen to **In production** and complete Google OAuth verification (using `https://github.com/hakkm/scene-capture/blob/main/PRIVACY.md`).
+
+## Chrome Web Store MV3 remote-code fix and API-keys-only Browser Edition — 2026-12-19
+
+Chrome Web Store rejected Unlisted item `beioiolnbiicmnlkacebkihllelnmdfm` version `1.2.0` on 2026-12-18 for **Content Policies — Including remotely hosted code in a Manifest V3 item**. Static audit of the submitted ZIP identified `tesseract.js@6.0.1`’s prebuilt vendor bundles (`extension/vendor/tesseract.min.js` and `extension/vendor/worker.min.js`) as the cause: even though `extension/ocr.js` passed local `chrome.runtime.getURL(...)` paths at runtime, the verbatim vendor files still contained hardcoded `cdn.jsdelivr.net` fallback URLs, a dynamic `new Blob(['importScripts(...)'])` worker shim, dynamic `importScripts(c)`, and `Function(...)` / `new Function("return this")()` fallbacks.
+
+- **Sanitized Tesseract vendor bundles (`tools/build-extension.mjs`, `extension/ocr.html`, `extension/ocr.js`)**:
+  - Exact-match build-time sanitization strips all 3 `https://cdn.jsdelivr.net/...` fallback URLs, removes the `new Blob(['importScripts(...)'])` worker shim, replaces `Function("r","regeneratorRuntime = r")` and `new Function("return this")()` with `globalThis`, and replaces dynamic `r.g.importScripts(c)` in `worker.min.js` with static literal relative calls (`./core/tesseract-core-{simd-lstm,simd,lstm,}.wasm.js`).
+  - Switched `extension/ocr.html` / `extension/ocr.js` from dynamic `await import('./vendor/tesseract.min.js')` to a static `<script src="vendor/tesseract.min.js"></script>` tag.
+- **API-keys-only Browser Edition & Chrome Web Store build (`extension/capture-client.js`, `extension/browser-client.js`, `extension/browser-translation.js`, `extension/setup-options.js`, `extension/options.html`, `tools/build-browser-only.mjs`, `tools/build-cws.mjs`, `PRIVACY.md`, `extension/README.md`, `README.md`, `dist/cws-assets/SUBMISSION_GUIDE.md`)**:
+  - Removed the ChatGPT subscription / Codex provider option, `optional_permissions: ["nativeMessaging"]`, `codex.html`, and `codex.js` from Browser Edition and Chrome Web Store builds, leaving only API-key providers (**Gemini · Free tier available**, **Gemini · Paid key & custom model**, **OpenAI · Paid API**, **Claude by Anthropic · Paid API**).
+  - Preserved the existing KDE/Desktop Edition Codex CLI subscription authentication (`capture.py`, `desktop.py`, `extension/manifest.json` with `nativeMessaging`).
+- **Build-time MV3 compliance gate (`tools/build-cws.mjs`)**: Bumped CWS version to `1.2.1` and added a post-build audit that fails the build if any forbidden CDN/script host, `eval(`, `Function(`, `new Function`, Blob `importScripts`, dynamic `import(`, non-allowlisted `importScripts`, or `nativeMessaging` permission appears in `dist/scene-capture-cws`.
+
+**Verified on Ubuntu (2026-12-19)**:
+- Rebuilt `dist/french-scene-capture-browser`, `dist/french-scene-capture-browser-google`, and `dist/scene-capture-cws.zip` (`version=1.2.1`, `mv3Audit=PASS`).
+- Independent ZIP archive audit confirmed 44 files, zero forbidden remote-code/dynamic-eval patterns, zero `codex.html`/`codex.js`, and no `nativeMessaging` in `manifest.json`.
+- Loaded `dist/scene-capture-cws` live in headless Brave/Chromium (`--load-extension`), created the real offscreen `ocr.html` document from the service worker, and ran end-to-end local OCR via `chrome.runtime.sendMessage({target: 'ocr'})`: recognized French (`"Bonjour tout le monde"`, confidence 96) and English (`"Hello world today"`, confidence 96) with **0 external network requests**. Confirmed `options.html` loaded with zero exceptions and rendered only `['gemini', 'gemini_paid', 'openai', 'anthropic']` with no Codex UI.
+- All 45 Python unit tests (`python3 -m unittest discover -s tests`) and `node tests/test_receiver_upgrade.js` passed.
+
+**Pending user actions**:
+- Commit and push these changes (including updated `PRIVACY.md`) to `origin/main` on GitHub so the public privacy policy matches the API-keys-only CWS package.
+- Upload `dist/scene-capture-cws.zip` (`version 1.2.1`) on the Chrome Web Store **Package** tab, update the **Store listing** description and **Privacy** (`tabs` justification; `nativeMessaging` disappears automatically) from `dist/cws-assets/SUBMISSION_GUIDE.md`, and resubmit for review.
+- Rerun Playwright JS suites (`tests/test_browser_only.mjs`, etc.) under Node 20+ (e.g., via GitHub Actions CI after pushing).

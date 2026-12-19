@@ -103,7 +103,6 @@ button.seg-btn.is-active { color: var(--accent); border-color: currentColor; }
 #provider-state:not(:empty), #provider-choice, #key-entry > .hint, #gemini_paid-guide { margin-bottom: .85rem; }
 #codex-help ol { margin: .6rem 0; padding-left: 1.4rem; }
 #codex-help li + li, #gemini_paid-guide .field { margin-top: .7rem; }
-#codex-register code { display: block; padding: .45rem; margin: .35rem 0; user-select: all; }
 #model-help { color: var(--muted); }
 .key-guide { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: 1.4rem; margin-bottom: 1.4rem; }
 .key-guide > * { display: flex; flex-direction: column; gap: .6rem; }
